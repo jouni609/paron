@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.2 · Windows preview
+
+- Launch directly from a single Windows executable with first-run extraction.
+- Keep source files on LF in Windows checkouts so Prettier passes on clean builds. No changes to voice or chat.
+
 ## 0.1.0-alpha.1 · Windows preview
 
 - Portable x64 launcher with a private Node runtime and prebuilt audio, DSP and global hotkey modules.

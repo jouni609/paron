@@ -4,9 +4,9 @@ Terminal voice and text chat over encrypted peer-to-peer connections. No account
 
 ## Windows x64 preview
 
-When available, download **paron-0.1.0-alpha.1-win-x64.zip** and **SHA256SUMS.txt** from [GitHub Releases](https://github.com/jouni609/paron/releases). Compare the checksum with `Get-FileHash .\paron-0.1.0-alpha.1-win-x64.zip` in PowerShell.
+Download **paron.exe** from [GitHub Releases](https://github.com/jouni609/paron/releases) and double-click it. On first launch, Windows tar.exe extracts the runtime into `%LOCALAPPDATA%\Paron\versions`. Later launches reuse it. If tar.exe is unavailable, download **paron-0.1.0-alpha.2-win-x64.zip** and extract the whole folder.
 
-Extract the whole ZIP and open **paron.exe**. The unsigned portable preview includes Node, PortAudio, Opus WASM and the Windows native modules. It targets Windows 10 and 11 x64. Windows Terminal is recommended. You can also launch from PowerShell or CMD.
+Compare `Get-FileHash .\paron.exe` with the matching line in **SHA256SUMS.txt**. The unsigned portable preview includes Node, PortAudio, Opus WASM and the Windows native modules. It targets Windows 10 and 11 x64. Windows Terminal is recommended. You can also launch from PowerShell or CMD.
 
 ## Quick start
 

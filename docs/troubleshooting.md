@@ -1,6 +1,6 @@
 # Troubleshooting
 
-- **No window or a missing module** — extract the whole ZIP. In PowerShell run `.\paron.exe --self-test` from the extracted folder. The test loads the native modules, renders a screen in memory and checks Opus and mixing without opening devices.
+- **No window or a missing module** — close Paron, remove the affected build folder under %LOCALAPPDATA%\Paron\versions and relaunch. If Windows tar.exe is unavailable, extract the optional ZIP manually. In PowerShell run `.\paron.exe --self-test` from the folder containing the executable. The test loads the native modules, renders a screen in memory and checks Opus and mixing without opening devices.
 - **No microphone or playback** — use F3 then A in the lobby. Press R to refresh. Choose distinct input and output devices with Enter. Try another host API if the device cannot open at 48 kHz. Check Windows microphone access for desktop apps. Use headphones for the local test.
 - **Device unplugged** — mute, reconnect, then use /audio to reselect. If the driver still shows stale devices, restart Paron. A missing or ambiguous saved selection requires manual selection.
 - **Text only** — after skipping setup, save both devices in the lobby to enable voice on the next join. Restart without --no-audio if you used that flag.

@@ -172,6 +172,35 @@ if (process.argv.includes("--release")) {
     fs.rmSync(temp, { recursive: true, force: true });
   }
   const hash = createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
-  write("dist/SHA256SUMS.txt", hash + "  " + name + "\n");
+  const build = hash.slice(0, 20);
+  write(obj + "/build.h", '#define PARON_BUILD L"' + build + '"\n');
+  write(obj + "/bundle.rc", '101 RCDATA "../../dist/' + name + '"\n');
+  run("cmd.exe", ["/d", "/c", "scripts\\compile-win.cmd", "single"], {
+    stdio: "inherit",
+  });
+  const single = fs.mkdtempSync(
+    path.join(require("os").tmpdir(), "Paron EXE Ä "),
+  );
+  try {
+    fs.copyFileSync(obj + "/single.exe", path.join(single, "paron.exe"));
+    const cache = path.join(single, "Local AppData");
+    smoke(single, cache);
+    const marker = path.join(cache, "Paron", "versions", build, ".ready");
+    const created = fs.statSync(marker).mtimeMs;
+    smoke(single, cache);
+    if (created !== fs.statSync(marker).mtimeMs) {
+      throw Error("Second launch replaced the cache");
+    }
+  } finally {
+    fs.rmSync(single, { recursive: true, force: true });
+  }
+  fs.copyFileSync(obj + "/single.exe", "dist/paron.exe");
+  const exeHash = createHash("sha256")
+    .update(fs.readFileSync("dist/paron.exe"))
+    .digest("hex");
+  write(
+    "dist/SHA256SUMS.txt",
+    exeHash + "  paron.exe\n" + hash + "  " + name + "\n",
+  );
   console.log(name, fs.statSync(zip).size, "bytes", hash);
 }

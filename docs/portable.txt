@@ -1,5 +1,5 @@
-Paron 0.1.0-alpha.1 | Windows x64
-Extract the entire folder. Run paron.exe. No installation required.
+Paron 0.1.0-alpha.2 | Windows x64
+Open paron.exe directly. If using the optional ZIP, extract the whole folder first.
 Choose a name, select each device with Enter and arrows. Use headphones.
 Enter on Test audio records three seconds locally. T saves. Esc skips audio.
 F3 then A changes devices in the lobby. F2 starts a random room.

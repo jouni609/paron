@@ -8,6 +8,13 @@ set "SDK=%NODE_ROOT%\include\node"
 set "LIBNODE=%NODE_ROOT%\x64\node.lib"
 set "PA=%CD%\node_modules\naudiodon\portaudio"
 pushd out\win-obj
+if "%~1"=="single" (
+  rc /nologo bundle.rc || exit /b 1
+  cl /nologo /O2 /MT /EHsc /std:c++17 /DPARON_SINGLE /I. /FIbuild.h ..\..\native\windows\launcher.cpp bundle.res /Fe:single.exe || exit /b 1
+  if not exist single.exe exit /b 1
+  popd
+  exit /b 0
+)
 for /d %%i in ("%VCToolsRedistDir%x64\Microsoft.VC*.CRT") do copy /y "%%i\vcruntime140.dll" . >nul
 if not exist vcruntime140.dll exit /b 1
 cl /nologo /O2 /MT /EHsc /std:c++17 ..\..\native\windows\launcher.cpp /Fe:paron.exe || exit /b 1

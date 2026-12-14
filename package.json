@@ -1,6 +1,6 @@
 {
   "name": "paron",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "P2P VOIP",
   "private": true,
   "bin": "bin.mjs",

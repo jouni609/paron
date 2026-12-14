@@ -64,4 +64,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $zip = (Get-Item dist/*.zip).FullName
-          gh release create $env:GITHUB_REF_NAME $zip dist/SHA256SUMS.txt dist/RELEASE_NOTES.md --repo $env:GITHUB_REPOSITORY --verify-tag --prerelease --notes-file dist/RELEASE_NOTES.md --title "Paron $env:GITHUB_REF_NAME"
+          gh release create $env:GITHUB_REF_NAME dist/paron.exe $zip dist/SHA256SUMS.txt dist/RELEASE_NOTES.md --repo $env:GITHUB_REPOSITORY --verify-tag --prerelease --notes-file dist/RELEASE_NOTES.md --title "Paron $env:GITHUB_REF_NAME"
