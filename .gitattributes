@@ -1,0 +1,4 @@
+# Keep Windows checkouts consistent with Prettier's LF output.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
