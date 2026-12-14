@@ -1,0 +1,543 @@
+const { Session, randomRoom } = require("./session");
+const { clean, names } = require("./view");
+const rates = [24000, 48000, 96000];
+const { parseTarget, invite } = require("../lib/invite");
+
+class App {
+  constructor(options, paint, quit, save) {
+    this.options = options;
+    this.paint = paint;
+    this.quit = quit;
+    this.save = save;
+    this.mode = "lobby";
+    this.name = clean(options.name || "Guest").slice(0, 24);
+    this.target = options.target || "";
+    this.focus = 1;
+    if (options.setup) {
+      this.mode = "welcome";
+      this.focus = 0;
+      this.name = this.name === "Guest" ? "" : this.name;
+    }
+    this.bitrate = rates.includes(options.bitrate) ? options.bitrate : 48000;
+    this.volumeIndex = 0;
+    this.networkIndex = 0;
+    this.compact = !!options.compact;
+    this.favoriteIndex = 0;
+    this.favorites = Array.isArray(options.favorites)
+      ? options.favorites
+          .filter(
+            (item) =>
+              typeof item?.name === "string" &&
+              /^[a-f0-9]{64}$/.test(item.code),
+          )
+          .slice(0, 32)
+      : [];
+    this.profileName = this.name;
+    this.theme = names.includes(options.theme) ? options.theme : names[0];
+    this.vad =
+      Number.isInteger(options.vad) && options.vad >= 0 && options.vad <= 500
+        ? options.vad
+        : 150;
+    this.offset = this.scroll = this.setting = 0;
+    this.cursor = {};
+    this.resetComposer();
+  }
+  persist() {
+    return this.save({
+      profileId: this.options.profileId,
+      skipAudio: !!this.options.skipAudio,
+      name: this.profileName,
+      theme: this.theme,
+      vad: this.vad,
+      bitrate: this.bitrate,
+      compact: this.compact,
+      favorites: this.favorites,
+    });
+  }
+  toggleFavorite() {
+    const s = this.session;
+    if (!s?.code || s.demo) return;
+    const index = this.favorites.findIndex((item) => item.code === s.code);
+    if (index >= 0) this.favorites.splice(index, 1);
+    else {
+      if (this.favorites.length >= 32) {
+        return s.log("", "Favorites full. Remove one with F4 in the lobby.");
+      }
+      this.favorites.push({ code: s.code, name: s.title });
+    }
+    if (this.persist() === false) return;
+    s.log("", index >= 0 ? "Removed from favorites" : "Saved to favorites");
+  }
+  toggleCompact() {
+    this.compact = !this.compact;
+    this.offset = 0;
+    this.persist();
+  }
+  copyInvite() {
+    const s = this.session;
+    if (!s?.code || s.demo) return;
+    const { spawn } = require("node:child_process");
+    const command =
+      process.platform === "win32"
+        ? require("node:path").join(
+            process.env.SystemRoot,
+            "System32",
+            "clip.exe",
+          )
+        : process.platform === "darwin"
+          ? "pbcopy"
+          : "wl-copy";
+    const child = spawn(command, [], {
+      windowsHide: true,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    const done = (ok) => {
+      if (this.session !== s || this.mode !== "invite") return;
+      this.copyNotice = ok
+        ? "Invite copied"
+        : "Copy unavailable. Select manually.";
+      this.paint();
+    };
+    child.on("error", () => done(false));
+    child.stdin.on("error", () => done(false));
+    child.on("close", (code) => done(code === 0));
+    child.stdin.end(invite(s.code));
+  }
+  resetComposer() {
+    this.sent = [];
+    this.historyIndex = -1;
+    this.savedDraft = this.draft = this.query = "";
+    this.back = "room";
+    delete this.cursor.draft;
+  }
+  recall(direction) {
+    if (this.historyIndex === -1) this.savedDraft = this.draft;
+    this.historyIndex = Math.max(
+      -1,
+      Math.min(this.sent.length - 1, this.historyIndex + direction),
+    );
+    this.draft = this.sent[this.historyIndex] ?? this.savedDraft;
+    delete this.cursor.draft;
+  }
+  get commands() {
+    const s = this.session;
+    const audio = ["Muted", "On"].includes(s.mic);
+    return [
+      ...(!s.demo && s.audio ? [["audio", "Audio devices"]] : []),
+      ...(!s.demo && s.room ? [["network", "Peer statistics"]] : []),
+      ...(audio
+        ? [
+            [
+              "mute",
+              s.keys?.ptt
+                ? s.keys.locked
+                  ? "Unlock PTT"
+                  : "Lock PTT"
+                : s.mic === "On"
+                  ? "Mute microphone"
+                  : "Unmute microphone",
+            ],
+            ["sound", s.deaf ? "Enable sound" : "Silence sound"],
+            ["volume", "Speaker levels"],
+            ...(!s.demo && s.audio?.running && process.platform === "win32"
+              ? [
+                  ["ptt", s.keys?.ptt ? "Stop global PTT" : "Global F8 talk"],
+                  ["hotkeys", s.keys ? "Disable hotkeys" : "Global F9/F10"],
+                ]
+              : []),
+            ...(!s.demo && s.audio?.running
+              ? [["stats", "Audio statistics"]]
+              : []),
+          ]
+        : []),
+      ["settings", "Theme and voice"],
+      ["theme", "Change theme"],
+      ["invite", "Show invite"],
+      ["compact", this.compact ? "Show chat" : "Hide chat"],
+      ...(!s.demo && s.code ? [["favorite", "Toggle favorite"]] : []),
+      ["help", "Keyboard shortcuts"],
+    ].filter(([name]) => name.startsWith(this.query.toLowerCase()));
+  }
+  commandKey(k) {
+    const matches = this.commands;
+    const selected = matches[this.choice]?.[0];
+    if (k === "/" && !this.query && !this.draft) {
+      this.mode = "chat";
+      this.edit("draft", "/", 512);
+    } else if (k === "escape" || (k === "backspace" && !this.query)) {
+      this.mode = this.back;
+    } else if (k === "return" && selected) {
+      this.mode = this.back;
+      if (selected === "audio") this.openDevices();
+      else if (selected === "favorite") this.toggleFavorite();
+      else if (selected === "compact") this.toggleCompact();
+      else if (selected === "ptt") this.session.toggleKeys(true);
+      else if (selected === "hotkeys") {
+        if (this.session.keys) this.session.stopKeys();
+        else this.session.toggleKeys(false);
+      } else if (selected === "mute") this.session.mute();
+      else if (selected === "sound") this.session.toggleSound();
+      else if (selected === "theme") {
+        this.setting = 0;
+        this.mode = "settings";
+      } else this.mode = selected;
+    } else if (k === "tab" && selected) {
+      this.query = selected;
+      this.choice = 0;
+    } else if ((k === "up" || k === "down") && matches.length) {
+      this.choice =
+        (this.choice + matches.length + (k === "up" ? -1 : 1)) % matches.length;
+    } else if (k === "backspace" || /^[a-z]$/i.test(k)) {
+      this.query =
+        k === "backspace"
+          ? this.query.slice(0, -1)
+          : (this.query + k).slice(0, 20);
+      this.choice = 0;
+    }
+  }
+  async leave() {
+    const s = this.session;
+    s.off("change", this.paint);
+    this.session = null;
+    this.mode = "lobby";
+    this.target = this.draft = this.error = "";
+    this.cursor = {};
+    this.resetComposer();
+    this.scroll = this.offset = 0;
+    this.focus = 1;
+    this.paint();
+    try {
+      await s.close();
+    } catch (e) {
+      this.error = clean(e.message);
+      this.paint();
+    }
+  }
+  async join() {
+    const name = this.name.trim();
+    let target;
+    try {
+      target = parseTarget(this.target);
+    } catch (e) {
+      this.error = e.message;
+      this.mode = "lobby";
+      return this.paint();
+    }
+    if (!name || !target) {
+      this.mode = "lobby";
+      if (!name) this.focus = 0;
+      this.error = "Enter a name and a room";
+      this.paint();
+      return;
+    }
+    const s = (this.session = new Session(this.options.demo));
+    this.networkIndex = 0;
+    s.vad = this.vad;
+    s.bitrate = this.bitrate;
+    this.volumeIndex = 0;
+    s.on("change", this.paint);
+    s.on("network", () => {
+      if (
+        this.session === s &&
+        (this.mode === "network" || this.mode === "stats")
+      ) {
+        this.paint();
+      }
+    });
+    this.mode = "room";
+    try {
+      await s.start(
+        name,
+        target,
+        this.options.textOnly || this.options.skipAudio,
+      );
+      if (this.session !== s || s.closed) return;
+      const saved = this.favorites.find((item) => item.code === s.code);
+      if (saved) s.title = saved.name;
+      this.profileName = name;
+      this.persist();
+    } catch (e) {
+      await s.close().catch(() => {});
+      if (this.session !== s) return;
+      this.session = null;
+      this.resetComposer();
+      this.mode = "lobby";
+      this.error = clean(e.message);
+    }
+    this.paint();
+  }
+  edit(field, k, limit) {
+    const chars = Array.from(this[field]);
+    let pos = this.cursor[field] ?? chars.length;
+    if (k === "clear") {
+      chars.length = pos = 0;
+    } else if (k === "word") {
+      const end = pos;
+      while (pos && /\s/.test(chars[pos - 1])) pos--;
+      while (pos && !/\s/.test(chars[pos - 1])) pos--;
+      chars.splice(pos, end - pos);
+    } else if (k === "left") pos = Math.max(0, pos - 1);
+    else if (k === "right") pos = Math.min(chars.length, pos + 1);
+    else if (k === "home") pos = 0;
+    else if (k === "end") pos = chars.length;
+    else if (k === "delete") chars.splice(pos, 1);
+    else if (k === "backspace" && pos) chars.splice(--pos, 1);
+    else if (
+      Array.from(k).length === 1 &&
+      clean(k) === k &&
+      chars.length < limit
+    ) {
+      chars.splice(pos++, 0, k);
+    }
+    this.cursor[field] = pos;
+    this[field] = chars.join("");
+  }
+  openDevices(Engine, store) {
+    const setup = this.mode === "welcome";
+    const close = (saved) => {
+      this.picker.finish("");
+      this.picker = null;
+      if (!this.session) {
+        this.options.skipAudio = !saved && (setup || this.options.skipAudio);
+      }
+      if (setup) this.completeSetup();
+      else if (saved) this.persist();
+      this.paint();
+    };
+    const AudioSettings = require("./audio-settings");
+    this.picker = new AudioSettings(this.paint, () => close(false), Engine, {
+      store,
+      live: this.session,
+      bitrate: this.bitrate,
+      setup,
+      onSave: () => {
+        if (setup) close(true);
+        else if (!this.session) {
+          this.options.skipAudio = false;
+          this.persist();
+        }
+      },
+    });
+    this.paint();
+  }
+  completeSetup() {
+    this.profileName = this.name.trim();
+    if (this.persist() === false) return;
+    this.mode = "lobby";
+    this.focus = 1;
+    this.paint();
+  }
+  key(k) {
+    const s = this.session;
+    if (this.picker) {
+      if (k === "interrupt") return this.quit();
+      return this.picker.key(k);
+    }
+    if (typeof k === "object") {
+      const text = clean(k.paste.replace(/[\r\n\t]+/g, " ")).trim();
+      if (!text) return;
+      if (this.mode === "room") this.mode = "chat";
+      if (
+        this.mode !== "welcome" &&
+        this.mode !== "chat" &&
+        this.mode !== "lobby"
+      ) {
+        return;
+      }
+      const field = s ? "draft" : this.focus ? "target" : "name";
+      const limit = s ? 512 : this.focus ? 128 : 24;
+      const chars = Array.from(this[field]);
+      const pos = this.cursor[field] ?? chars.length;
+      const insert = Array.from(text);
+      if (chars.length + insert.length > limit) {
+        this.error = "Too long. Limit " + limit;
+      } else {
+        chars.splice(pos, 0, ...insert);
+        this[field] = chars.join("");
+        this.cursor[field] = pos + insert.length;
+        this.error = "";
+      }
+      return this.paint();
+    }
+    this.error = "";
+    const cmd = k.toLowerCase();
+    if (this.mode !== "invite") this.copyNotice = "";
+    if (k === "interrupt") return this.quit();
+    if (this.mode === "welcome") {
+      if (k === "escape") return this.quit();
+      if (k === "return") {
+        if (!this.name.trim()) this.error = "Enter a display name";
+        else if (this.options.textOnly) return this.completeSetup();
+        else return this.openDevices();
+      } else this.edit("name", k, 24);
+    } else if (this.mode === "commands") {
+      this.commandKey(k);
+    } else if (
+      s &&
+      ["room", "chat"].includes(this.mode) &&
+      (k === "palette" || (k === "/" && (this.mode === "room" || !this.draft)))
+    ) {
+      this.back = this.mode;
+      this.mode = "commands";
+      this.query = "";
+      this.choice = 0;
+    } else if (this.mode === "network" || this.mode === "stats") {
+      if (k === "escape" || k === "return") this.mode = this.back;
+      else if (k === "tab" && s.room && s.audio) {
+        this.mode = this.mode === "network" ? "stats" : "network";
+      } else if (this.mode === "network" && (k === "up" || k === "down")) {
+        const total = s.room.peers.size;
+        if (total) {
+          this.networkIndex =
+            (this.networkIndex + (k === "up" ? -1 : 1) + total) % total;
+        }
+      }
+    } else if (this.mode === "volume") {
+      const peers = s.people.slice(1);
+      if (k === "escape" || k === "return") this.mode = this.back;
+      if (peers.length) {
+        const step = k === "up" ? -1 : k === "down" ? 1 : 0;
+        this.volumeIndex = Math.max(
+          0,
+          Math.min(this.volumeIndex + step, peers.length - 1),
+        );
+        if (k === "left" || k === "right") {
+          s.adjustVolume(
+            peers[this.volumeIndex].peerId,
+            k === "left" ? -10 : 10,
+          );
+        }
+      }
+    } else if (this.mode === "settings") {
+      if (
+        cmd === "a" &&
+        !this.options.demo &&
+        !this.options.textOnly &&
+        (!s || s.audio)
+      ) {
+        return this.openDevices();
+      }
+      if (k === "escape" || k === "return") {
+        this.mode = s ? this.back : "lobby";
+        this.persist();
+      }
+      if (k === "up" || k === "down") {
+        this.setting = (this.setting + (k === "up" ? 2 : 1)) % 3;
+      }
+      if (k === "left" || k === "right") {
+        const d = k === "left" ? -1 : 1;
+        if (this.setting === 0) {
+          this.theme =
+            names[
+              (names.indexOf(this.theme) + d + names.length) % names.length
+            ];
+        } else if (this.setting === 2) {
+          this.bitrate =
+            rates[
+              (rates.indexOf(this.bitrate) + d + rates.length) % rates.length
+            ];
+          if (s) {
+            s.bitrate = this.bitrate;
+            s.audio?.codec?.encoder.setBitrate(this.bitrate);
+          }
+        } else {
+          this.vad = Math.min(500, Math.max(0, this.vad + 10 * d));
+          if (s) {
+            s.vad = this.vad;
+            if (!s.keys?.ptt) s.audio?.setVAD(this.vad);
+          }
+        }
+      }
+    } else if (this.mode === "favorites") {
+      const n = this.favorites.length;
+      if (k === "escape" || k === "f4") this.mode = "lobby";
+      else if (n && (k === "up" || k === "down")) {
+        this.favoriteIndex =
+          (this.favoriteIndex + (k === "up" ? -1 : 1) + n) % n;
+      } else if (n && k === "delete") {
+        this.favorites.splice(this.favoriteIndex, 1);
+        this.favoriteIndex = Math.max(0, Math.min(this.favoriteIndex, n - 2));
+        this.persist();
+      } else if (n && k === "return") {
+        this.target = this.favorites[this.favoriteIndex].code;
+        this.focus = 1;
+        this.mode = "lobby";
+        delete this.cursor.target;
+        return this.join();
+      }
+    } else if (!s) {
+      if (k === "escape") return this.quit();
+      if (k === "tab" || k === "up" || k === "down") {
+        this.focus = 1 - this.focus;
+      } else if (k === "f4") {
+        this.favoriteIndex = 0;
+        this.mode = "favorites";
+      } else if (k === "f3") this.mode = "settings";
+      else if (k === "f2") {
+        if (!this.name.trim()) {
+          this.focus = 0;
+          this.error = "Enter a display name";
+          return this.paint();
+        }
+        this.target = randomRoom();
+        delete this.cursor.target;
+        return this.join();
+      } else if (k === "return" && this.focus === 1) return this.join();
+      else if (k === "return") this.focus = 1;
+      else this.edit(this.focus ? "target" : "name", k, this.focus ? 128 : 24);
+    } else if (this.mode === "chat") {
+      if (k === "up" || k === "down") this.recall(k === "up" ? 1 : -1);
+      else if (k === "escape") this.mode = "room";
+      else if (k === "return") {
+        const text = this.draft.trim();
+        if (text && !s.send(text)) {
+          return this.paint();
+        }
+        if (text && this.sent[0] !== text) {
+          this.sent.unshift(text);
+          if (this.sent.length > 32) this.sent.pop();
+        }
+        this.historyIndex = -1;
+        this.savedDraft = "";
+        this.mode = "room";
+        this.draft = "";
+        delete this.cursor.draft;
+        this.scroll = 0;
+      } else this.edit("draft", k, 512);
+    } else if (this.mode !== "room") {
+      if (this.mode === "invite" && cmd === "c") this.copyInvite();
+      if (k === "escape" || k === "return") this.mode = this.back;
+    } else {
+      this.back = "room";
+      if (cmd === "q") return this.quit();
+      if (k === "escape") return this.leave();
+      if (cmd === "s") this.mode = "settings";
+      if (cmd === "i") this.mode = "invite";
+      if (cmd === "?") this.mode = "help";
+      if (cmd === "m") s.mute();
+      if (cmd === "d") s.toggleSound();
+      if (cmd === "v") this.mode = "volume";
+      if (cmd === "c") this.toggleCompact();
+      if (cmd === "f") this.toggleFavorite();
+      if (k === "return" || k === "tab") this.mode = "chat";
+      if (k === "up") this.offset = Math.max(0, this.offset - 1);
+      if (k === "down") {
+        this.offset = Math.min(s.people.length - 1, this.offset + 1);
+      }
+      if (k === "pageup") {
+        this.scroll = Math.min(
+          Math.max(0, (this.chatLines || 0) - (this.chatHeight || 0)),
+          this.scroll + 4,
+        );
+      }
+      if (k === "pagedown") this.scroll = Math.max(0, this.scroll - 4);
+      if (cmd === "p" && s.demo) {
+        const next = s.active.has(1) ? 2 : s.active.has(2) ? null : 1;
+        s.active.clear();
+        if (next) s.active.set(next, Infinity);
+      }
+    }
+    this.paint();
+  }
+}
+module.exports = App;

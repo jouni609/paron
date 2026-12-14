@@ -1,0 +1,167 @@
+"use strict";
+const { test } = require("brittle");
+const { EventEmitter } = require("events");
+const Audio = require("../lib/audio");
+const Codec = require("../lib/codec");
+const Mixer = require("../lib/mixer");
+const App = require("../tui/app");
+
+function frame(value, bytes = 1920) {
+  const pair = Buffer.alloc(2);
+  pair.writeInt16LE(value);
+  return Buffer.alloc(bytes, pair);
+}
+
+test("single voice passes through, overlapping signals add and peaks stay in range", (t) => {
+  const m = new Mixer(2);
+  const solo = frame(-32768, 2);
+  m.push("A", solo, 0);
+  t.is(m.read(20), solo);
+  for (const value of [4000, 31000, -31000]) {
+    for (const id of ["A", "B"]) m.push(id, frame(value, 2), 20);
+    const result = m.read(40).readInt16LE();
+    if (value === 4000) t.is(result, 8000);
+    else {
+      t.ok(
+        Math.sign(result) === Math.sign(value) &&
+          Math.abs(result) > 30000 &&
+          Math.abs(result) <= 32767,
+      );
+    }
+    t.is(m.read(60), null);
+  }
+});
+test("bounded queue, stale expiry, volume and flush", (t) => {
+  const m = new Mixer(2);
+  for (let i = 1; i <= 9; i++) m.push("A", frame(i, 2), 0);
+  t.is(m.read(20).readInt16LE(), 4);
+  m.volume("A", 0);
+  t.is(m.read(40), null);
+  m.volume("A", 0.5);
+  m.push("A", frame(1000, 2), 40);
+  t.is(m.read(60).readInt16LE(), 500);
+  m.push("B", frame(100, 2), 60);
+  t.is(m.read(250), null);
+  m.push("A", frame(100, 2), 260);
+  m.flush();
+  t.is(m.read(280), null);
+});
+test("VAD restores the last 40 ms, stays open for 200 ms and forgets prior audio on mute", (t) => {
+  const codec = new Codec();
+  const send = (x) => codec.encodeChunks(frame(x), 150).map((f) => f.rms);
+  t.alike(send(50), []);
+  send(60);
+  send(70);
+  t.alike(send(800), [60, 70, 800]);
+  t.alike(send(110), [110]);
+  for (let i = 0; i < 10; i++) t.alike(send(40), [40]);
+  t.alike(send(40), []);
+  codec.discardPending();
+  t.alike(send(900), [900]);
+  codec.discardPending();
+  t.is(codec.encodeChunks(frame(0), 0).length, 1);
+  codec.destroy();
+});
+test("output pressure skips queued audio until drain and teardown stops playback", (t) => {
+  const a = new Audio();
+  a.running = true;
+  const written = [];
+  a.ao = Object.assign(new EventEmitter(), {
+    write(p) {
+      written.push(p.readInt16LE());
+      return false;
+    },
+    quit() {},
+  });
+  for (let i = 1; i <= 3; i++) {
+    if (i === 3) a.ao.emit("drain");
+    a.mixer.push("a", frame(i), 20 * i);
+    a.playFrame(20 * i);
+  }
+  t.alike(written, [1, 3]);
+  const sink = a.ao;
+  a.stop();
+  t.is(sink.listenerCount("drain"), 0);
+});
+test("real playout timer coalesces two simultaneous Opus streams and idles", async (t) => {
+  const a = new Audio();
+  a.running = true;
+  let writes = 0;
+  a.ao = {
+    write() {
+      writes++;
+      return true;
+    },
+    quit() {},
+  };
+  for (const rate of [24000, 48000, 96000]) {
+    a.codec.encoder.setBitrate(rate);
+    const packet = a.codec.encodeChunks(frame(1000))[0].buffer;
+    a.receiveOpus("A", packet);
+    a.receiveOpus("B", packet);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 130));
+  t.is(writes, 3);
+  t.is(a.timer, null);
+  a.stop();
+});
+test("volume changes stay local and bitrate can change in settings", async (t) => {
+  const app = new App(
+    { demo: true, target: "Room" },
+    () => {},
+    () => {},
+    () => {},
+  );
+  await app.join();
+  for (const key of ["v", "down", "left"]) app.key(key);
+  t.ok(require("../tui/view").render(app, 38, 13, 1).join("").includes("90%"));
+  t.is(app.session.volumes.get(2), 90);
+  t.absent(app.session.volumes.get(1));
+  for (const key of ["escape", "s", "up", "right"]) app.key(key);
+  t.is(app.bitrate, 96000);
+});
+
+test("audio diagnostics separate overflow, expiry, blocked output and invalid input", (t) => {
+  const audio = new Audio();
+  audio.running = true;
+  audio.blocked = true;
+  audio.ao = { quit() {} };
+  for (let i = 0; i < 7; i++) audio.mixer.push("a", frame(i), 0);
+  audio.mixer.push("b", frame(0), 0);
+  t.is(audio.getStats().queueMs, 120);
+  audio.receiveOpus("a", Buffer.alloc(0));
+  audio.playFrame(20);
+  audio.playFrame(200);
+  t.alike(audio.getStats(), {
+    backend: "offline",
+    dsp: "JS",
+    queueMs: 0,
+    peakQueueMs: 120,
+    queueDrops: 6,
+    outputSkips: 1,
+    invalidPackets: 1,
+  });
+  audio.stop();
+});
+
+test("live stats can be opened from chat without losing the draft", async (t) => {
+  const app = new App(
+    { demo: true, target: "Room" },
+    () => {},
+    () => {},
+    () => {},
+  );
+  await app.join();
+  const s = app.session;
+  s.demo = false;
+  s.audio = new Audio();
+  s.audio.running = true;
+  for (const k of ["return", "a", "palette", "s", "t", "return"]) app.key(k);
+  t.is(app.mode, "stats");
+  const lines = require("../tui/view").render(app, 38, 13, 1);
+  t.ok(lines.join("").includes("Queue drops"));
+  app.key("escape");
+  t.is(app.mode, "chat");
+  t.is(app.draft, "a");
+  await s.close();
+});

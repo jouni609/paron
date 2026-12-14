@@ -1,0 +1,9 @@
+Paron 0.1.0-alpha.1 | Windows x64
+Extract the entire folder. Run paron.exe. No installation required.
+Choose a name, select each device with Enter and arrows. Use headphones.
+Enter on Test audio records three seconds locally. T saves. Esc skips audio.
+F3 then A changes devices in the lobby. F2 starts a random room.
+I then C copies the invite. Your friend pastes it in the lobby and presses Enter.
+M unmutes. Enter chats. / opens commands. Esc leaves. Ctrl+C quits.
+For text only, run paron.exe --no-audio. Keep invites private.
+Unsigned alpha. See https://github.com/jouni609/paron for limitations.

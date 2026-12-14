@@ -1,97 +1,48 @@
 # Paron
 
-Serverless, end-to-end encrypted peer-to-peer (P2P) VoIP and text chat for the terminal.
+Terminal voice and text chat over encrypted peer-to-peer connections. No account or dedicated room server required.
 
-Built on **Hyperswarm DHT**, **Protomux**, and **48 kHz Opus HD** audio.
+## Windows x64 preview
 
----
+When available, download **paron-0.1.0-alpha.1-win-x64.zip** and **SHA256SUMS.txt** from [GitHub Releases](https://github.com/jouni609/paron/releases). Compare the checksum with `Get-FileHash .\paron-0.1.0-alpha.1-win-x64.zip` in PowerShell.
 
-## Features
+Extract the whole ZIP and open **paron.exe**. The unsigned portable preview includes Node, PortAudio, Opus WASM and the Windows native modules. It targets Windows 10 and 11 x64. Windows Terminal is recommended. You can also launch from PowerShell or CMD.
 
-- **Decentralized & Serverless**: Direct P2P audio and text over Hyperswarm DHT with Noise encryption.
-- **48 kHz Opus HD Audio**: Low-latency voice with WebAssembly Opus codec and 20 ms frames.
-- **Voice Activity Detection (VAD)**: Transmits only when speaking. Configurable sensitivity (`/vad`).
-- **Concurrent Text Chat**: Send and receive instant messages alongside voice.
-- **Multi-Device Support**: Works across separate USB microphones and speaker outputs.
+## Quick start
 
----
+1. Enter a display name. Choose a microphone and playback device with the arrow keys and Enter.
+2. With headphones on, press Enter on **Test audio** for a three-second local recording and playback. Press **T** to save. **Esc** skips audio setup and keeps chat available.
+3. Press **F2** for a random room. Alternatively, enter a shared room name and press Enter.
+4. Press **I** then **C** to copy an invite. Your friend pastes it into the lobby room field and presses Enter.
+5. Press **M** when ready to speak. Every live join starts muted.
 
-## Requirements
+Subsequent launches open the lobby. Use **F3** then **A** to change devices or enable voice after skipping setup. Use `paron.exe --no-audio` for text only and `paron.exe --demo` for an offline preview.
 
-- [Node.js](https://nodejs.org) v18+ (or [Bare Runtime](https://github.com/holepunchto/bare))
-- Windows, macOS, or Linux
+| Control             | Action                                                            |
+| ------------------- | ----------------------------------------------------------------- |
+| Enter / Esc         | Compose or send / close a panel or leave a room                   |
+| M / D / V           | Toggle mic / incoming sound / speaker levels                      |
+| / or Ctrl+K         | Command menu                                                      |
+| /ptt                | Enable global push-to-talk. Hold F8 to speak, F9 locks or unlocks |
+| /hotkeys            | Toggle global F9 mic and F10 sound controls                       |
+| /audio              | Switch devices during a call                                      |
+| /stats and /network | Audio and peer statistics                                         |
+| F / F4              | Save a room / open favorites in the lobby                         |
+| C / S / ?           | Compact mode / settings / help                                    |
+| Ctrl+C              | Quit                                                              |
 
----
+## Privacy and limitations
 
-## Quick Start
+Hyperswarm uses distributed discovery and encrypted peer connections. Each participant sends audio directly to peers. Network addresses can be visible and display names are unverified. Anyone with the same room name or invite can find the room. Prefer random rooms and share invites privately. The invite checksum detects typing errors.
 
-```sh
-# 1. Clone and install dependencies
-git clone <repo-url>
-cd paron
-npm install
+Preferences and saved invites are stored in plain text under `~/.paron`. The local mic test stays in memory. When enabled in a voice room, global controls check F8, F9 and F10 even with another app focused. Other applications may also respond. Network restrictions can prevent connections. After a device disconnect, manual reselection may be necessary.
 
-# 2. Start the interactive CLI
-npm start
-```
+## Development
 
----
+Use Node 22 or 24, npm and a native build toolchain for audio. Run `npm ci`, `npm test`, `npm run lint` and `npm run tui`. The separate `npm start` command opens the original CLI. Use `npm run demo` for an offline room.
 
-## CLI Flags
+For portable builds, follow [Windows prerequisites](docs/building.md) and run `npm run build:win` or `npm run release:win`.
 
-Skip the startup wizard with CLI flags:
+[Controls](tui/README.md) · [Architecture](docs/architecture.md) · [Audio](docs/audio.md) · [Troubleshooting](docs/troubleshooting.md) · [Release checklist](docs/release.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
-```sh
-# Create a new room
-npm start -- --create meeting --name Alice
-
-# Join an existing room by name or 64-hex code
-npm start -- --join meeting --name Bob
-
-# Join in text-only mode (disable mic/audio)
-npm start -- --join meeting --no-audio
-
-# Set microphone VAD threshold (0 = continuous, 150 = default)
-npm start -- --join meeting --vad 100
-```
-
-| Flag                 | Short | Description                         |
-| :------------------- | :---- | :---------------------------------- |
-| `--create [name]`    | `-c`  | Create a new room with a given name |
-| `--join [code/name]` | `-j`  | Join a room by name or 64-hex code  |
-| `--name [nick]`      | `-n`  | Set your display nickname           |
-| `--vad [0-500]`      |       | Set microphone VAD energy threshold |
-| `--no-audio`         |       | Text-only mode                      |
-| `--version`          | `-v`  | Show version                        |
-| `--help`             | `-h`  | Show help                           |
-
----
-
-## In-Room Commands
-
-Type messages directly into the prompt to chat, or use slash commands:
-
-| Command           | Description                               |
-| :---------------- | :---------------------------------------- |
-| `/m`, `/mute`     | Mute or unmute your microphone            |
-| `/vad <0-500>`    | Get or adjust microphone VAD threshold    |
-| `/users`, `/list` | List participants in the room             |
-| `/code`           | Print the 64-hex room invite code         |
-| `/devices`        | List available audio input/output devices |
-| `/q`, `/quit`     | Leave the room and exit                   |
-
----
-
-## Development & Tests
-
-```sh
-npm test        # Run unit & integration tests (Brittle)
-npm run lint    # Check code style and linting (Prettier + Lunte)
-npm run format  # Auto-format codebase
-```
-
----
-
-## License
-
-Apache-2.0
+Apache-2.0. Bundled dependencies retain their respective licenses.

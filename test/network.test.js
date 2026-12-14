@@ -1,0 +1,221 @@
+const { test } = require("brittle");
+const { once } = require("node:events");
+const createTestnet = require("hyperdht/testnet");
+const Room = require("../lib/room");
+const { Link, envelope } = require("../lib/timing");
+const Mixer = require("../lib/mixer");
+const Audio = require("../lib/audio");
+const Codec = require("../lib/codec");
+const { EventEmitter } = require("events");
+const watch = (obj, event) =>
+  once(obj, event, { signal: AbortSignal.timeout(6000) });
+
+async function pair(t, timing = true) {
+  const net = await createTestnet(3);
+  const swarmOptions = {
+    bootstrap: net.bootstrap,
+    backoffs: [100, 200, 500, 1000],
+    jitter: 0,
+  };
+  const a = new Room({ name: "A", swarmOptions });
+  const b = new Room({ name: "B", swarmOptions, timing });
+  t.teardown(async () => {
+    await Promise.all([a.leave(), b.leave()]);
+    await net.destroy();
+  });
+  await a.join("timing");
+  const joined = Promise.all([watch(a, "peer-join"), watch(b, "peer-join")]);
+  await b.join(a.roomCode);
+  await joined;
+  return { a, b };
+}
+
+test("timing accepts wrapping counters, ignores stale data, pauses and pre-roll", (t) => {
+  const link = new Link(0);
+  const payload = Buffer.from([1, 2, 3]);
+  const next = (seq, sent, now) =>
+    link.receive(envelope(payload, seq, sent), now);
+  t.alike(next(0xffffffff, 0xfffffff0, 100), payload);
+  next(0, 4, 120);
+  t.is(link.jitter, 0);
+  t.is(next(0, 4, 121), null);
+  t.is(next(0xffffffff, 2, 122), null);
+  next(3, 64, 200);
+  t.is(link.gaps, 2);
+  next(4, 5000, 900);
+  next(5, 5000, 920);
+  t.is(link.jitter, 0);
+  t.is(link.receive(Buffer.alloc(8), 0), null);
+});
+test("jitter raises the bounded target and sustained stability brings it back", (t) => {
+  const link = new Link(0);
+  for (let i = 0; i < 60; i++) {
+    link.receive(envelope(Buffer.from([1]), i, 20 * i), 20 * i + (i % 2) * 18);
+  }
+  t.is(link.target, 60);
+  for (let i = 60; i < 250; i++) {
+    link.receive(envelope(Buffer.from([1]), i, 20 * i), 20 * i);
+  }
+  t.is(link.target, 20);
+});
+test("separate peer start delays do not stall other voices or strand a short utterance", (t) => {
+  const a = new Audio();
+  const played = [];
+  a.running = true;
+  a.ao = Object.assign(new EventEmitter(), {
+    write(p) {
+      played.push(p[0]);
+      return true;
+    },
+    quit() {},
+  });
+  a.mixer.push("a", Buffer.alloc(1920, 1), 0, 60);
+  a.mixer.push("b", Buffer.alloc(1920, 2), 0, 20);
+  t.ok(a.playFrame(20));
+  t.ok(a.playFrame(40));
+  t.ok(a.playFrame(60));
+  t.absent(a.playFrame(80));
+  t.alike(played, [2, 1]);
+  a.stop();
+  const m = new Mixer(2);
+  m.push("x", Buffer.alloc(2), 0, 60);
+  m.flush();
+  m.push("x", Buffer.alloc(2), 10, 20);
+  t.ok(m.read(30));
+});
+test("slow transport skips audio without delaying healthy peers", (t) => {
+  const room = new Room();
+  const sent = [];
+  for (const id of [1, 2]) {
+    room.peers.set(id, {
+      link: new Link(0),
+      channel: { drained: id === 1 },
+      messages: { audio: { send: (p) => sent.push([id, p.readUInt32LE()]) } },
+    });
+  }
+  room.broadcastAudio(Buffer.from([55]));
+  room.peers.get(2).channel.drained = true;
+  room.broadcastAudio(Buffer.from([66]));
+  t.alike(sent, [
+    [1, 0],
+    [1, 1],
+    [2, 1],
+  ]);
+  t.is(room.networkStats()[1].skipped, 1);
+});
+test("timed links measure RTT and carry Opus across a forced connection loss", async (t) => {
+  const { a, b } = await pair(t);
+  if (a.networkStats()[0].rtt === null) await watch(a, "network");
+  t.ok(Number.isFinite(a.networkStats()[0].rtt));
+  const codec = new Codec();
+  const payload = codec.encodeChunks(Buffer.alloc(1920))[0].buffer;
+  codec.destroy();
+  const send = async () => {
+    const ready = watch(b, "audio");
+    a.broadcastAudio(payload);
+    const [msg] = await ready;
+    t.alike(msg.data, payload);
+    t.is(msg.target, 20);
+  };
+  await send();
+  const before = a.peers.get(b.peerId);
+  const restored = Promise.all([watch(a, "peer-join"), watch(b, "peer-join")]);
+  const lost = watch(a, "peer-leave");
+  before.conn.destroy();
+  await lost;
+  t.ok(a.recovering.has(b.peerId));
+  const [[peer]] = await restored;
+  t.ok(peer.restored);
+  t.absent(a.recovering.size);
+  await send();
+  const left = watch(a, "peer-leave");
+  await b.leave();
+  await left;
+  t.absent(a.recovering.size);
+});
+test("legacy handshakes preserve raw audio in both directions", async (t) => {
+  const { a, b } = await pair(t, false);
+  for (const [sender, receiver] of [
+    [a, b],
+    [b, a],
+  ]) {
+    const ready = watch(receiver, "audio");
+    const payload = Buffer.from("plain");
+    sender.broadcastAudio(payload);
+    const [msg] = await ready;
+    t.alike(msg.data, payload);
+    t.is(msg.target, undefined);
+    t.is(receiver.networkStats()[0].rtt, null);
+  }
+});
+
+test("watchdog retires silent links but leaves legacy peers alone", (t) => {
+  const room = new Room();
+  const sent = [],
+    lost = [];
+  for (const id of [1, 2]) {
+    room.peers.set(id, {
+      link: id === 1 ? new Link(0) : null,
+      channel: { drained: true },
+      conn: {
+        destroy() {
+          lost.push(id);
+        },
+      },
+      messages: { state: { send: (m) => sent.push(m) } },
+    });
+  }
+  room.probe(17000);
+  t.is(sent.length, 1);
+  room.probe(18000);
+  t.alike(lost, [1]);
+});
+
+test("network panel works with small terminals and preserves a draft", async (t) => {
+  const App = require("../tui/app");
+  const { render } = require("../tui/view");
+  const app = new App(
+    { demo: true, target: "Room" },
+    () => {},
+    () => {},
+    () => {},
+  );
+  await app.join();
+  const s = app.session;
+  s.demo = false;
+  s.room = new Room();
+  s.room.peers.set("B", { name: "B", link: new Link(0) });
+  for (const k of ["return", "a", "palette", "n", "return"]) app.key(k);
+  t.is(app.mode, "network");
+  const lines = render(app, 38, 13, 1);
+  t.ok(lines.join("").includes("Arrival jitter"));
+  t.ok(lines.every((l) => l.length < 38));
+  app.key("escape");
+  t.is(app.draft, "a");
+  t.is(app.mode, "chat");
+  await s.close();
+});
+
+test("session restores a locally silenced peer and preserves the room after interruption", async (t) => {
+  const { Session } = require("../tui/session");
+  const net = await createTestnet(3);
+  const a = new Session(false);
+  const b = new Room({ name: "B", bootstrap: net.bootstrap });
+  t.teardown(async () => {
+    await Promise.all([a.close(), b.leave()]);
+    await net.destroy();
+  });
+  await a.start("A", "recovery", true, net.bootstrap);
+  const joined = watch(a.room, "peer-join");
+  await b.join(a.code);
+  const [peer] = await joined;
+  a.audio = new Audio();
+  a.adjustVolume(peer.peerId, -100);
+  const restored = watch(a.room, "peer-join");
+  peer.conn.destroy();
+  const [after] = await restored;
+  t.ok(after.restored);
+  t.is(a.volumes.get(peer.peerId), 0);
+  t.is(a.audio.mixer.inputs.get(peer.peerId).gain, 0);
+  t.ok(a.room.isMuted);
+});

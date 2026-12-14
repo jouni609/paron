@@ -1,0 +1,238 @@
+const { test } = require("brittle");
+const { once } = require("node:events");
+const createTestnet = require("hyperdht/testnet");
+const App = require("../tui/app");
+const { Session, randomRoom } = require("../tui/session");
+const { render, names } = require("../tui/view");
+const { diff } = require("../tui/terminal");
+
+function demo() {
+  return new App(
+    { demo: true, target: "Room" },
+    () => {},
+    () => {
+      throw Error("unexpected quit");
+    },
+    () => {},
+  );
+}
+test("demo stays offline, separates typing and shortcuts", async (t) => {
+  const a = demo();
+  await a.join();
+  t.absent(a.session.room);
+  t.absent(a.session.audio);
+  for (const k of ["return", "m", "q", "s", "ä", "return"]) a.key(k);
+  t.is(a.session.history.at(-1).text, "mqsä");
+  t.is(a.session.mic, "On");
+  a.key("m");
+  a.key("d");
+  a.key("p");
+  t.is(a.session.mic, "Muted");
+  t.ok(a.session.deaf);
+  t.ok(a.session.active.has(2));
+  a.key("s");
+  a.key("right");
+  a.key("down");
+  a.key("left");
+  a.key("escape");
+  t.is(a.theme, names[1]);
+  t.is(a.vad, 140);
+});
+test("themes, terminal sizes and idle diff", async (t) => {
+  const a = demo();
+  await a.join();
+  a.session.log("A\x1b[2J", "text\x1b]0;title\x07");
+  for (const theme of names) {
+    a.theme = theme;
+    const frame = render(a, 80, 24);
+    t.ok(frame.join("").includes("\x1b[38;2;"));
+    t.is(diff(frame, render(a, 80, 24)), "");
+  }
+  t.ok(render(a, 80, 24, 8).join("").includes("\x1b[38;5;"));
+  for (const w of [30, 38, 74, 75, 92, 140]) {
+    const lines = render(a, w, 13, 1);
+    t.ok(lines.every((l) => l.length < w && !l.includes("\x1b")));
+  }
+  for (let i = 0; i < 200; i++) a.session.log("test", "line " + i);
+  t.is(a.session.history.length, 160);
+  t.ok(render(a, 38, 13, 1).join("").includes("line 199"));
+});
+test("TUI text sessions exchange chat on local DHT", async (t) => {
+  const net = await createTestnet(3);
+  const a = new Session(false),
+    b = new Session(false);
+  t.teardown(async () => {
+    await Promise.all([a.close(), b.close()]);
+    await net.destroy();
+  });
+  const abort = { signal: AbortSignal.timeout(8000) };
+  await a.start("A", randomRoom(), true, net.bootstrap);
+  const joined = once(a.room, "peer-join", abort);
+  await b.start("B", a.code, true, net.bootstrap);
+  await joined;
+  if (!b.room.peers.size) await once(b.room, "peer-join", abort);
+  t.is(a.people.length, 2);
+  t.is(b.mic, "Text only");
+  const received = once(b.room, "chat", abort);
+  a.send("Hei");
+  await received;
+  t.is(b.history.at(-1).text, "Hei");
+});
+test("edit inside a draft and leave without carrying it to another room", async (t) => {
+  const a = demo();
+  await a.join();
+  const previous = a.session;
+  for (const k of [
+    "return",
+    "a",
+    "c",
+    "left",
+    "b",
+    "home",
+    "delete",
+    "end",
+    "!",
+    "return",
+  ]) {
+    a.key(k);
+  }
+  t.is(previous.history.at(-1).text, "bc!");
+  await a.key("escape");
+  t.ok(previous.closed);
+  t.is(a.mode, "lobby");
+  t.is(a.target, "");
+  for (const k of ["x", "z", "left", "y"]) a.key(k);
+  t.is(a.target, "xyz");
+  await a.key("return");
+  t.is(a.session.title, "xyz");
+  t.is(a.draft, "");
+  t.absent(a.session.history.some((m) => m.text === "bc!"));
+});
+test("draft survives an empty room and audio capture follows peers", async (t) => {
+  const a = demo();
+  await a.join();
+  const s = a.session;
+  s.demo = false;
+  s.status = "Joined";
+  s.people = s.people.slice(0, 1);
+  let suspended;
+  s.audio = {
+    setMute: (value) => {
+      suspended = value;
+    },
+  };
+  s.syncCapture();
+  t.ok(suspended);
+  for (const k of ["return", "h", "i", "return"]) a.key(k);
+  t.is(a.mode, "chat");
+  t.is(a.draft, "hi");
+  t.ok(render(a, 38, 13, 1).join("").includes("Waiting for peers"));
+  s.people.push({ name: "Peer", peerId: "other" });
+  s.syncCapture();
+  t.is(suspended, false);
+  a.key("return");
+  t.is(a.mode, "room");
+  t.is(s.history.at(-1).text, "hi");
+});
+test("compact room keeps words, actions and participant range readable", async (t) => {
+  const a = demo();
+  await a.join();
+  const lines = render(a, 38, 13, 1);
+  t.ok(lines.join("").includes("1-3/4"));
+  t.ok(lines.join("").includes("round?"));
+  t.ok(lines.at(-1).includes("P Talk"));
+  a.key("down");
+  t.ok(render(a, 38, 13, 1).join("").includes("2-4/4"));
+});
+test("muting discards a partial microphone frame", (t) => {
+  const Audio = require("../lib/audio");
+  const audio = new Audio();
+  const codec = audio.codec;
+  codec.encodeChunks(Buffer.alloc(codec.frameBytes - 2));
+  audio.setMute(true);
+  audio.setMute(false);
+  t.is(codec.encodeChunks(Buffer.alloc(2)).length, 0);
+  audio.stop();
+});
+test("command completion preserves composer focus and cursor", async (t) => {
+  const a = demo();
+  await a.join();
+  for (const k of ["return", "a", "b", "left", "palette", "m", "tab"]) a.key(k);
+  t.is(a.query, "mute");
+  t.ok(render(a, 38, 13, 1).join("").includes("/mute"));
+  a.key("return");
+  t.is(a.session.mic, "Muted");
+  t.is(a.mode, "chat");
+  a.key("!");
+  t.is(a.draft, "a!b");
+  for (const k of ["palette", "t", "return", "right", "escape"]) a.key(k);
+  t.is(a.mode, "chat");
+  t.is(a.theme, names[1]);
+  a.key("escape");
+  t.is(a.mode, "room");
+  a.key("return");
+  t.is(a.draft, "a!b");
+  a.key("return");
+  t.is(a.session.history.at(-1).text, "a!b");
+});
+test("history restores unsent text and is confined to the current room", async (t) => {
+  const a = demo();
+  await a.join();
+  for (const k of ["return", "1", "return", "return", "2", "up"]) a.key(k);
+  t.is(a.draft, "1");
+  a.key("down");
+  t.is(a.draft, "2");
+  a.key("escape");
+  await a.key("escape");
+  t.is(a.sent.length, 0);
+  t.is(a.savedDraft, "");
+});
+test("slash menu, literal slash, editor and paste", async (t) => {
+  const a = demo();
+  await a.join();
+  for (const k of ["/", "s", "down", "return"]) a.key(k);
+  t.is(a.mode, "settings");
+  for (const k of ["escape", "/", "z", "return"]) a.key(k);
+  t.is(a.mode, "commands");
+  t.ok(render(a, 80, 24, 1).join("").includes("No match"));
+  for (const k of ["escape", "/", "/", "a", " ", "b", "word"]) a.key(k);
+  t.is(a.draft, "/a ");
+  a.key("clear");
+  a.key({ paste: "/mute\r\nq" });
+  t.is(a.draft, "/mute q");
+  t.is(a.session.mic, "On");
+  a.key({ paste: "x".repeat(513) });
+  t.is(a.draft, "/mute q");
+  t.ok(render(a, 38, 13, 1).join("").includes("Too long"));
+});
+test("Node terminal routes bracketed paste once and restores input", (t) => {
+  const { PassThrough } = require("node:stream");
+  const { listen } = require("../tui/terminal");
+  const input = new PassThrough();
+  const output = new PassThrough();
+  input.isRaw = false;
+  input.setRawMode = (value) => {
+    input.isRaw = value;
+  };
+  const before = process.env.PARON_BUILTIN;
+  process.env.PARON_BUILTIN = "1";
+  const actions = [];
+  try {
+    const stop = listen(
+      input,
+      output,
+      (k) => actions.push(k),
+      () => {},
+    );
+    input.write("\x1b[200~m\r\nq\x1b[201~\x0b");
+    input.emit("keypress", "\x1b", { name: "escape", meta: true });
+    stop();
+    t.alike(actions, [{ paste: "m\r\nq" }, "palette", "escape"]);
+    t.is(input.isRaw, false);
+  } finally {
+    if (before === undefined) delete process.env.PARON_BUILTIN;
+    else process.env.PARON_BUILTIN = before;
+    input.destroy();
+    output.destroy();
+  }
+});

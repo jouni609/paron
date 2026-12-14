@@ -1,0 +1,4 @@
+LIBRARY node.exe
+EXPORTS
+napi_create_int32
+napi_define_properties

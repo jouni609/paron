@@ -1,14 +1,20 @@
 {
   "name": "paron",
-  "version": "0.0.0-rc.0",
+  "version": "0.1.0-alpha.1",
   "description": "P2P VOIP",
   "private": true,
   "bin": "bin.mjs",
   "scripts": {
     "format": "prettier . --write",
     "test": "brittle test/*.test.js",
+    "audio:check": "node scripts/audio-check.js",
+    "audio:mic": "node scripts/mic-test.js",
+    "audio:native-check": "node native/audio/check.js",
+    "audio:dsp-check": "node native/audio/dsp-check.js",
     "lint": "prettier . --check && lunte",
     "start": "node bin.mjs",
+    "demo": "node tui/main.js --demo",
+    "tui": "node tui/main.js",
     "make": "node scripts/make.js",
     "make:darwin-arm64": "bare-build --name paron --standalone --host darwin-arm64 --out ./out/darwin-arm64 bin.mjs",
     "make:darwin-x64": "bare-build --name paron --standalone --host darwin-x64 --out ./out/darwin-x64 bin.mjs",
@@ -16,15 +22,18 @@
     "make:linux-x64": "bare-build --name paron --standalone --host linux-x64 --out ./out/linux-x64 bin.mjs",
     "make:win32-arm64": "bare-build --name paron --standalone --host win32-arm64 --out ./out/win32-arm64 bin.mjs",
     "make:win32-x64": "bare-build --name paron --standalone --host win32-x64 --out ./out/win32-x64 bin.mjs",
-    "postinstall": "patch-package"
+    "build:win": "node scripts/windows.js",
+    "release:win": "node scripts/windows.js --release",
+    "test:stress": "node scripts/stress.js",
+    "smoke:win": "node scripts/smoke.js"
   },
   "dependencies": {
     "b4a": "^1.6.7",
-    "compact-encoding": "^3.4.0",
+    "compact-encoding": "^3.2.0",
     "hyperswarm": "^4.17.0",
     "opusscript": "^0.1.1",
     "paparam": "^1.10.1",
-    "protomux": "^4.0.3",
+    "protomux": "^3.11.0",
     "which-runtime": "^1.4.0"
   },
   "devDependencies": {
@@ -32,8 +41,8 @@
     "bare-runtime": "1.29.4",
     "brittle": "^3.19.0",
     "lunte": "^1.2.0",
-    "patch-package": "^8.0.1",
-    "prettier": "^3.6.2"
+    "prettier": "^3.6.2",
+    "hyperdht": "^6.32.0"
   },
   "license": "Apache-2.0",
   "optionalDependencies": {

@@ -1,0 +1,161 @@
+# Paron TUI
+
+Use Node 22 in an interactive terminal. The TUI has its own entry point so
+the original CLI and its packaging path keep working independently.
+Install the root project dependencies for live calls. The demo can run with
+Node alone. Install Terminal-kit with `npm install --prefix tui` from the root.
+Set `PARON_BUILTIN=1` to explicitly use the Node input adapter.
+
+## Profile, favorites and invites
+
+A successful live join saves the display name for next time. The local
+profile ID in Settings stays on this machine. Peers still see a fresh
+session ID. Press F or use /favorite to save or remove the current room.
+F4 in the lobby opens up to 32 favorites. Select with Up/Down, Enter to
+join or Delete to remove. A star in the title marks a saved room.
+Only explicitly saved rooms are retained. The local preferences file
+contains their full invite codes in plain text. Keep it private.
+
+I shows both the legacy code and a checksummed paron://join/ invite.
+Press C there to copy the invite with clip.exe, pbcopy or wl-copy.
+Paste the complete invite into the room field or pass it to --join.
+The checksum catches typos. It does not authenticate the sender.
+No URL handler is installed.
+
+C or /compact hides chat. Enter brings the composer back temporarily.
+Small terminals automatically show the compact room down to 32 by 7.
+Resize to at least 38 by 13 for full controls.
+
+## Windows hotkeys
+
+The optional Node-API module checks only F8, F9 and F10 while enabled
+in a live voice room. They act globally even with another app focused.
+The keys are not reserved and other programs can react to them too.
+Use /hotkeys to enable F9 microphone toggle and F10 sound toggle.
+Use /ptt to start muted, hold F8 to talk, and release to mute. F9 or M
+locks or unlocks PTT. Release and press F8 again after unlocking.
+PTT bypasses the voice threshold. Leaving PTT restores the threshold
+and mutes the mic. /hotkeys disables either mode when active. Leaving
+the room or switching devices disables the controls.
+
+Build from the project root using CMake, Ninja, a Windows compiler
+and the Node SDK as described in [native audio](../native/audio/README.md).
+
+```powershell
+cmake -S native/keys -B out/keys -G Ninja -DCMAKE_BUILD_TYPE=Release "-DNODE_ROOT=$env:NODE_ROOT"
+cmake --build out/keys
+```
+
+## In a room
+
+| Key         | Action                                                               |
+| ----------- | -------------------------------------------------------------------- |
+| Enter       | Compose, then send                                                   |
+| Esc         | Hold a draft, close a panel or leave the room for the lobby          |
+| M           | Toggle local microphone                                              |
+| D           | Silence incoming sound while keeping the microphone state            |
+| I           | Reveal the invite for manual copying                                 |
+| S           | Select theme or voice threshold with Up/Down, adjust with Left/Right |
+| Up / Down   | Scroll participants                                                  |
+| PgUp / PgDn | Scroll messages                                                      |
+| P           | Cycle between two speakers and silence in the demo                   |
+| ?           | Show keys                                                            |
+| Q           | Leave and exit                                                       |
+| Ctrl+C      | Exit from any view                                                   |
+
+Press `/` in the room or in an empty composer to filter commands. Try
+`/mu`, Tab and Enter. Up and Down change the selection. Ctrl+K opens the
+same menu while writing and restores the cursor after the action. Use
+`//` to begin a message with a literal slash.
+
+Esc holds a draft. Enter resumes it. In the composer, Up recalls the previous
+message and Down returns to newer messages and the original draft. The last
+32 sent entries stay in memory until you leave. Ctrl+W removes the previous
+word, Ctrl+U clears the field and Ctrl+A / Ctrl+E move to either end.
+
+With the Node adapter and a terminal supporting bracketed paste, pasting in
+the room opens a draft. Line breaks become spaces. Enter sends the message.
+
+Use Left, Right, Home and End inside fields. Backspace and Delete remove
+the previous and next character respectively.
+
+While waiting for peers, Enter keeps your draft open. Press Enter again
+after a peer connects to send it. Leaving the room clears its history, invite
+and draft. The display name stays in the lobby.
+
+The microphone starts muted on each live join. When the last peer leaves,
+encoding pauses. If you leave the mic on, encoding resumes automatically
+when someone connects. Muting discards any partial microphone frame.
+
+Live settings are written to `~/.paron/tui.json` when closing settings.
+The theme, threshold and outgoing Opus bitrate are saved. The demo keeps changes in memory.
+Use **S** to select 24, 48 (default) or 96 kbps. All use 20 ms frames.
+Press **V** or choose **/volume** for local listening levels. Select a
+person with Up/Down, then adjust with Left/Right from 0% (muted) to 200%.
+Levels reset on normal departure. After a sudden disconnect they are held
+for 30 seconds for the same peer ID. **D** clears pending mixer frames.
+A threshold of zero transmits continuously when unmuted. The talk label
+indicates recent audio packets, including silence in continuous mode.
+
+## Boundaries
+
+- **main.js** owns flags, preferences, alternate screen and cleanup. It combines
+  events in the same event-loop turn into one paint. There is no frame timer.
+- **terminal.js** translates Terminal-kit or Node key events into common actions.
+  The ANSI writer compares complete rows and emits changed rows in one write.
+- **app.js** routes input by view. Chat consumes printable shortcuts as text.
+- **session.js** adapts the existing room and audio events. Live sessions load
+  those modules on demand. A speaker stays highlighted until 550 ms after
+  the last packet. The demo uses manual changes and no background timers.
+- **view.js** maps semantic colors to RGB, 256 colors or plain text.
+  Use `--truecolor` for terminals with incomplete detection. `NO_COLOR` wins.
+  The minimum is 38 columns by 13 rows. At 75 columns the people and chat
+  lists sit side by side. The session keeps 160 entries and the view caches
+  their wrapped rows for the current width and theme.
+
+## Verification and limits
+
+Run `npm test` from the root. The suite includes an isolated two-peer DHT
+test. For manual checks, open the demo, switch themes, resize while typing,
+then quit and verify the original terminal contents and cursor return.
+Compare both input adapters. For voice checks, use headphones on two hosts,
+join by invite, then unmute one microphone at a time and verify D and M
+independently. Test simultaneous speech before relying on group calls.
+
+The live path uses the [shared audio mixer](../docs/audio.md).
+In the lobby press **F3**, then **A** to select devices and test playback.
+Press **M** for raw PCM or Opus, **Enter** on Test audio to record three seconds,
+and **T** to save. The standalone `npm run audio:mic` uses the same panel.
+
+In a live audio room use **/audio** or **S** then **A**. Select the input and
+output and apply with **T**. The room stays connected. The two streams
+restart muted and Paron attempts to restore the previous pair on failure.
+Press **M** in the room to unmute. The local recording test is limited to
+the lobby and standalone tool. Demo and text-only sessions do not open devices.
+Device removal during calls still requires manual reselection.
+
+Use **/network** in a live room, including text-only mode. Up and Down
+select a peer. Tab switches between network and audio statistics when
+audio is available. Esc returns to the previous view, preserving your draft.
+
+| Metric         | Meaning                                                         |
+| -------------- | --------------------------------------------------------------- |
+| Round trip     | Time between sending a probe and receiving its reply            |
+| Arrival jitter | Smoothed absolute difference between receive and send intervals |
+| Buffer target  | Desired delay for the next burst after an empty queue           |
+| Sequence gaps  | Missing sequence numbers, including remote send skips           |
+| Send skips     | Local audio frames skipped for this congested connection        |
+
+These are per-connection measurements. Missing values appear as `--`.
+Sequence gaps alone cannot establish packet loss. RTT does not include
+microphone capture, codec, mixing or speaker delay.
+
+Use **/stats** in an active audio room to see the device backend and mixer
+implementation. The queue numbers show the longest current per-peer PCM
+queue and the largest one observed since audio startup, in milliseconds.
+They exclude device and network delay. Queue drops count stale or displaced
+frames. Output skips count frames discarded during backpressure or reported
+playback ring overflow. The panel updates on UI events and resets when audio
+restarts. It does not poll the device or measure end-to-end latency.
+The TUI is currently a Node entry point. Bare standalone builds
+still target the original CLI.
