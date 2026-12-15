@@ -176,3 +176,18 @@ test("tiny terminals keep the voice controls legible", async (t) => {
   t.ok(lines.join("").includes("Esc Leave"));
   await app.leave();
 });
+
+test("speak cleans up timers on clearSpeak and session close", async (t) => {
+  const s = new Session(false);
+  s.speak("p1");
+  t.ok(s.active.has("p1"));
+  t.is(s.activeTimers.size, 1);
+  s.clearSpeak("p1");
+  t.absent(s.active.has("p1"));
+  t.is(s.activeTimers.size, 0);
+  s.speak("p2");
+  t.is(s.activeTimers.size, 1);
+  await s.close();
+  t.is(s.activeTimers.size, 0);
+  t.is(s.active.size, 0);
+});

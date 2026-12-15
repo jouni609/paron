@@ -15,7 +15,7 @@ class Hotkeys {
     this.locked = false;
     this.previous = read();
     this.waitForRelease = !!(this.previous & 1);
-    this.timer = setInterval(() => this.poll(), 15);
+    this.timer = setInterval(() => this.poll(), ptt ? 15 : 40);
     this.timer.unref();
   }
   poll() {

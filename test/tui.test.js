@@ -236,3 +236,60 @@ test("Node terminal routes bracketed paste once and restores input", (t) => {
     output.destroy();
   }
 });
+
+test("diff clears trailing lines when terminal shrinks and offset never goes negative", async (t) => {
+  const shrunk = diff(["a", "b", "c", "d"], ["a", "b"]);
+  t.ok(shrunk.includes("\x1b[3;1H\x1b[0m\x1b[K"));
+  t.ok(shrunk.includes("\x1b[4;1H\x1b[0m\x1b[K"));
+  t.is(diff(["a", "b"], ["a", "b"]), "");
+
+  const a = demo();
+  await a.join();
+  a.session.people = [];
+  a.key("down");
+  t.is(a.offset, 0);
+  await a.leave();
+});
+
+test("view wrap, fit and clean preserve ASCII and Unicode edge cases", (t) => {
+  const { clean, fit, wrap } = require("../tui/view");
+  t.is(clean("hello\x1b[31mworld"), "hello [31mworld");
+  t.is(fit("abcdef", 4), "abcd");
+  t.is(fit("ab", 5), "ab   ");
+  t.is(fit("日本語", 4), "日本");
+  t.is(fit("日本語", 5), "日本 ");
+  t.is(fit("日本語", 1), " ");
+  t.alike(wrap("abc def", 3, true), ["abc", "def"]);
+  t.alike(wrap("a bcde", 3, true), ["a", "bcd", "e"]);
+  t.alike(wrap("abc ", 3, true), ["abc", ""]);
+  t.alike(wrap("hello", 0), [""]);
+  t.is(fit("hello", 0), "");
+});
+
+test("leave followed by join waits for previous session close", async (t) => {
+  const a = demo();
+  await a.join();
+  let finishClose;
+  let closed = false;
+  a.session.close = () =>
+    new Promise((resolve) => {
+      finishClose = () => {
+        closed = true;
+        resolve();
+      };
+    });
+  const leaving = a.leave();
+  a.target = "NextRoom";
+  const joining = a.join();
+  await new Promise((resolve) => setImmediate(resolve));
+  t.is(closed, false);
+  t.is(a.session.status, "Connecting");
+  finishClose();
+  await Promise.all([leaving, joining]);
+  t.is(closed, true);
+  t.is(a.closing, null);
+  t.is(a.session.title, "NextRoom");
+  t.is(a.session.status, "Demo");
+  await a.leave();
+  t.is(a.closing, null);
+});

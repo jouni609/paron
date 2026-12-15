@@ -1,5 +1,6 @@
 "use strict";
 
+const { performance } = require("node:perf_hooks");
 const Audio = require("../lib/audio");
 const devices = require("../lib/audio/devices");
 
@@ -25,6 +26,8 @@ class AudioSettings {
     this.store = options.store ?? (Engine === Audio ? devices.store() : null);
     this.raw = false;
     this.selected = [];
+    this.closing = null;
+    this.closed = false;
     this.refresh();
     try {
       const saved = this.store?.read();
@@ -51,14 +54,18 @@ class AudioSettings {
   }
   key(k) {
     if (typeof k !== "string") return;
-    if (["interrupt", "q", "Q"].includes(k)) {
+    if (k === "interrupt") {
       return this.quit();
     }
     if (this.audio) {
+      if (k === "q" || k === "Q") return this.quit();
       if (k === "escape") this.finish("Test cancelled.");
       return;
     }
     if (this.busy) return;
+    if (k === "q" || k === "Q") {
+      return this.quit();
+    }
     if (k.toLowerCase() === "t" && this.index === null) return this.save();
     if (k.toLowerCase() === "m" && this.index === null && !this.options.live) {
       this.raw = !this.raw;
@@ -102,20 +109,32 @@ class AudioSettings {
     }
     this.busy = true;
     try {
+      if (this.closing) await this.closing;
+      if (this.closed) return;
       const prefs = { input, output };
       devices.resolve(this.devices, prefs);
       if (this.options.live) await this.options.live.switchDevices(prefs);
-      this.store.save(input, output);
+      this.store?.save(input, output);
       this.options.onSave?.();
       this.message = "Saved. These devices will be used for calls.";
     } catch (e) {
       this.message = e.message;
     } finally {
       this.busy = false;
-      this.paint();
+      if (!this.closed) this.paint();
     }
   }
   start() {
+    if (this.closing) {
+      this.busy = true;
+      this.message = "Closing previous audio stream...";
+      this.paint();
+      this.closing.then(() => {
+        this.busy = false;
+        if (!this.closed) this.start();
+      });
+      return;
+    }
     // PortAudio can renumber endpoints after hotplug. Never pass a stale ID.
     this.refresh();
     const [input, output] = this.selected;
@@ -147,17 +166,24 @@ class AudioSettings {
         this.message = "Playing your sample.";
         this.paint();
         let i = 0;
+        let deadline = performance.now() + 300;
         const replay = () => {
           if (this.audio !== audio) return;
           if (this.raw) audio.receivePCM("local", packets[i++]);
           else audio.receiveOpus("local", packets[i++]);
-          this.timer =
-            i < packets.length
-              ? setTimeout(replay, 20)
-              : setTimeout(
-                  () => this.finish("Done. T to save or Enter to test again."),
-                  500,
-                );
+          if (i < packets.length) {
+            const now = performance.now();
+            deadline = now - deadline >= 20 ? now + 20 : deadline + 20;
+            this.timer = setTimeout(
+              replay,
+              Math.max(1, Math.ceil(deadline - now)),
+            );
+          } else {
+            this.timer = setTimeout(
+              () => this.finish("Done. T to save or Enter to test again."),
+              500,
+            );
+          }
         };
         this.timer = setTimeout(replay, 300);
       };
@@ -186,13 +212,26 @@ class AudioSettings {
       this.finish("Error: " + err.message);
     }
   }
-  finish(message) {
+  finish(message, closing = false) {
+    if (closing) this.closed = true;
     clearTimeout(this.timer);
+    this.timer = null;
     const audio = this.audio;
     this.audio = null;
-    audio?.stop();
+    if (audio) {
+      if (typeof audio.close === "function") {
+        const pending = Promise.resolve(audio.close())
+          .catch(() => {})
+          .finally(() => {
+            if (this.closing === pending) this.closing = null;
+          });
+        this.closing = pending;
+      } else {
+        audio.stop();
+      }
+    }
     this.message = message;
-    this.paint();
+    if (!this.closed) this.paint();
   }
   render(cols, rows, depth, theme = "Paron Night") {
     const w = Math.min(cols - 1, 96);

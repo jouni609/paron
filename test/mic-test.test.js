@@ -105,3 +105,70 @@ test("missing and replaced endpoints never start the mic check", (t) => {
   ui.key("r");
   t.ok(ui.message.includes("missing"));
 });
+
+test("audio settings awaits async close before restarting and ignores q while busy", async (t) => {
+  const devices = [
+    { id: 1, name: "Mic", hostAPIName: "Test", maxInputChannels: 1 },
+    { id: 2, name: "Out", hostAPIName: "Test", maxOutputChannels: 2 },
+  ];
+  let releaseClose;
+  let closed = false;
+  let quitCalls = 0;
+  const runs = [];
+  class AsyncAudio extends EventEmitter {
+    static getDevices() {
+      return devices;
+    }
+    constructor(options) {
+      super();
+      this.options = options;
+      runs.push(this);
+    }
+    start() {
+      this.started = true;
+      return true;
+    }
+    stop() {
+      this.stopped = true;
+    }
+    close() {
+      return new Promise((resolve) => {
+        releaseClose = () => {
+          closed = true;
+          resolve();
+        };
+      });
+    }
+    setMute(v) {
+      this.isMuted = v;
+    }
+  }
+  const ui = new MicTest(
+    () => {},
+    () => {
+      quitCalls++;
+    },
+    AsyncAudio,
+    { store: null },
+  );
+  for (const key of ["return", "return", "return", "return"]) ui.key(key);
+  ui.key("return");
+  t.is(runs.length, 1);
+  ui.key("escape");
+  t.ok(ui.closing);
+  ui.key("return");
+  t.is(runs.length, 1);
+  t.ok(ui.busy);
+  ui.key("q");
+  t.is(quitCalls, 0);
+  releaseClose();
+  await new Promise((resolve) => setImmediate(resolve));
+  t.ok(closed);
+  t.is(runs.length, 2);
+  ui.finish("");
+  releaseClose();
+  await ui.closing;
+  await ui.save();
+  t.ok(ui.message.includes("Saved"));
+  ui.finish("", true);
+});

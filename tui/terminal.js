@@ -129,11 +129,14 @@ function listen(input, output, key, resize) {
 }
 function diff(before, after) {
   let out = "";
-  after.forEach((line, i) => {
-    if (line !== before[i]) {
-      out += "\x1b[" + (i + 1) + ";1H" + line + "\x1b[0m\x1b[K";
+  for (let i = 0; i < after.length; i++) {
+    if (after[i] !== before[i]) {
+      out += "\x1b[" + (i + 1) + ";1H" + after[i] + "\x1b[0m\x1b[K";
     }
-  });
+  }
+  for (let i = after.length; i < before.length; i++) {
+    out += "\x1b[" + (i + 1) + ";1H\x1b[0m\x1b[K";
+  }
   return out;
 }
 module.exports = { listen, diff };

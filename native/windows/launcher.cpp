@@ -3,15 +3,40 @@
 #include <cstdio>
 #include <string>
 #ifdef PARON_SINGLE
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <vector>
 namespace fs = std::filesystem;
 
 static bool ready(const fs::path& dir) {
     return fs::is_regular_file(dir / L"runtime/node.exe") &&
            fs::is_regular_file(dir / L"tui/main.js") &&
            fs::is_regular_file(dir / L".ready");
+}
+
+// Best-effort cleanup of superseded versions and abandoned staging folders.
+static void prune(const fs::path& base, const fs::path& keep) {
+    std::error_code ec;
+    const auto now = fs::file_time_type::clock::now();
+    const auto keepName = keep.filename().wstring();
+    std::vector<fs::path> stale;
+    for (const auto& entry : fs::directory_iterator(base, ec)) {
+        const auto path = entry.path();
+        const auto name = path.filename().wstring();
+        if (name == keepName) continue;
+        if (name.rfind(L"setup-", 0) == 0) {
+            std::error_code timeEc;
+            const auto modified = fs::last_write_time(path, timeEc);
+            if (timeEc || now - modified < std::chrono::hours(1)) continue;
+        }
+        stale.push_back(path);
+    }
+    for (const auto& path : stale) {
+        std::error_code rmEc;
+        fs::remove_all(path, rmEc);
+    }
 }
 
 // Publish only complete builds. Concurrent first launches use separate staging folders.
@@ -57,6 +82,12 @@ static fs::path unpack() {
         if (!ready(app)) throw std::runtime_error("Incomplete package");
         std::error_code ec;
         fs::rename(app, dest, ec);
+        if (ec && !ready(dest)) {
+            std::error_code rmEc;
+            fs::remove_all(dest, rmEc);
+            ec.clear();
+            fs::rename(app, dest, ec);
+        }
         if (ec && !ready(dest)) throw std::runtime_error("Cannot finalize Paron. Clear the Paron versions cache.");
     } catch (...) {
         std::error_code ec;
@@ -65,6 +96,7 @@ static fs::path unpack() {
     }
     std::error_code ec;
     fs::remove_all(temp, ec);
+    prune(base, dest);
     return dest;
 }
 #endif
@@ -92,7 +124,9 @@ int wmain() {
     DWORD n = GetModuleFileNameW(nullptr, file, 32768);
     if (!n || n >= 32768) return 1;
     std::wstring root(file);
-    root.resize(root.find_last_of(L'\\') + 1);
+    const auto slash = root.find_last_of(L'\\');
+    if (slash == std::wstring::npos) return 1;
+    root.resize(slash + 1);
 #endif
     const auto node = root + L"runtime\\node.exe";
     const wchar_t* args = GetCommandLineW();

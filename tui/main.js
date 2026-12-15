@@ -28,14 +28,19 @@ try {
 } catch {}
 function save(data) {
   if (values.demo) return;
+  const tmp = file + "." + process.pid + ".tmp";
   try {
+    const next = { ...settings, ...data };
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = file + "." + process.pid + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify({ ...settings, ...data }), {
+    fs.writeFileSync(tmp, JSON.stringify(next), {
       mode: 0o600,
     });
     fs.renameSync(tmp, file);
+    settings = next;
   } catch {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
     if (app.session) app.session.log("", "Could not save preferences");
     else app.error = "Could not save preferences";
     return false;
@@ -76,9 +81,10 @@ function restore() {
 async function quit() {
   if (done) return;
   done = true;
-  app.picker?.finish("");
+  const picker = app.picker;
+  picker?.finish("", true);
   restore();
-  await app.session?.close();
+  await Promise.all([picker?.closing, app.closing, app.session?.close()]);
 }
 const app = new App(
   {
@@ -134,6 +140,7 @@ if (!input.isTTY || !output.isTTY) {
     },
     () => {
       before = [];
+      output.write("\x1b[2J");
       paint();
     },
   );

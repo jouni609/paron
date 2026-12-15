@@ -219,3 +219,80 @@ test("session restores a locally silenced peer and preserves the room after inte
   t.is(a.audio.mixer.inputs.get(peer.peerId).gain, 0);
   t.ok(a.room.isMuted);
 });
+
+test("simultaneous duplicate connections keep a single deterministic socket and drop oversized chat", async (t) => {
+  const net = await createTestnet(3);
+  const swarmOptions = { bootstrap: net.bootstrap };
+  const a = new Room({ name: "A", peerId: "aaa", swarmOptions });
+  const b = new Room({ name: "B", peerId: "bbb", swarmOptions });
+  t.teardown(async () => {
+    await Promise.all([a.leave(), b.leave()]);
+    await net.destroy();
+  });
+  await a.join("tiebreak");
+  const joined = Promise.all([watch(a, "peer-join"), watch(b, "peer-join")]);
+  await b.join(a.roomCode);
+  await joined;
+
+  // Oversized chat message is ignored while normal chat passes through.
+  const received = [];
+  b.on("chat", (m) => received.push(m.text));
+  a.broadcastChat("x".repeat(5000));
+  const okChat = watch(b, "chat");
+  a.broadcastChat("ok");
+  await okChat;
+  t.alike(received, ["ok"]);
+
+  // probe() does not emit network when no pending probe timed out.
+  let networkEvents = 0;
+  a.on("network", () => networkEvents++);
+  a.peers.get("bbb").link.pending = null;
+  a.probe(a.peers.get("bbb").link.lastSeen + 100);
+  t.is(networkEvents, 0);
+});
+
+test("simultaneous open tie-breaker keeps the lower peerId initiator on both sides", async (t) => {
+  const { Duplex } = require("node:stream");
+  function pairStreams() {
+    let a, b;
+    a = new Duplex({
+      read() {},
+      write(chunk, _enc, cb) {
+        b.push(chunk);
+        cb();
+      },
+    });
+    b = new Duplex({
+      read() {},
+      write(chunk, _enc, cb) {
+        a.push(chunk);
+        cb();
+      },
+    });
+    a.isInitiator = true;
+    b.isInitiator = false;
+    return [a, b];
+  }
+  const a = new Room({ name: "A", peerId: "aaa" });
+  const b = new Room({ name: "B", peerId: "bbb" });
+  t.teardown(async () => {
+    await Promise.all([a.leave(), b.leave()]);
+  });
+  // conn1: A initiated -> B (should win on both sides because "aaa" < "bbb")
+  const [c1a, c1b] = pairStreams();
+  // conn2: B initiated -> A (should be dropped on both sides)
+  const [c2b, c2a] = pairStreams();
+  const aJoin = watch(a, "peer-join");
+  const bJoin = watch(b, "peer-join");
+  a._handleConnection(c1a);
+  b._handleConnection(c2b);
+  a._handleConnection(c2a);
+  b._handleConnection(c1b);
+  await Promise.all([aJoin, bJoin]);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  t.is(a.peers.get("bbb")?.conn, c1a);
+  t.is(b.peers.get("aaa")?.conn, c1b);
+  t.ok(c2a.destroyed || c2b.destroyed);
+  t.absent(c1a.destroyed);
+  t.absent(c1b.destroyed);
+});

@@ -77,31 +77,64 @@ class App {
     const s = this.session;
     if (!s?.code || s.demo) return;
     const { spawn } = require("node:child_process");
-    const command =
+    const text = invite(s.code);
+    const commands =
       process.platform === "win32"
-        ? require("node:path").join(
-            process.env.SystemRoot,
-            "System32",
-            "clip.exe",
-          )
+        ? [
+            [
+              require("node:path").join(
+                process.env.SystemRoot || process.env.WINDIR || "C:\\Windows",
+                "System32",
+                "clip.exe",
+              ),
+              [],
+            ],
+          ]
         : process.platform === "darwin"
-          ? "pbcopy"
-          : "wl-copy";
-    const child = spawn(command, [], {
-      windowsHide: true,
-      stdio: ["pipe", "ignore", "ignore"],
-    });
+          ? [["pbcopy", []]]
+          : process.env.WAYLAND_DISPLAY
+            ? [
+                ["wl-copy", []],
+                ["xclip", ["-selection", "clipboard"]],
+                ["xsel", ["--clipboard", "--input"]],
+              ]
+            : [
+                ["xclip", ["-selection", "clipboard"]],
+                ["xsel", ["--clipboard", "--input"]],
+                ["wl-copy", []],
+              ];
+    let finished = false;
     const done = (ok) => {
+      if (finished) return;
+      finished = true;
       if (this.session !== s || this.mode !== "invite") return;
       this.copyNotice = ok
         ? "Invite copied"
         : "Copy unavailable. Select manually.";
       this.paint();
     };
-    child.on("error", () => done(false));
-    child.stdin.on("error", () => done(false));
-    child.on("close", (code) => done(code === 0));
-    child.stdin.end(invite(s.code));
+    const attempt = (index) => {
+      if (index >= commands.length) return done(false);
+      const [command, args] = commands[index];
+      let failed = false;
+      const next = () => {
+        if (failed) return;
+        failed = true;
+        attempt(index + 1);
+      };
+      const child = spawn(command, args, {
+        windowsHide: true,
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      child.on("error", next);
+      child.stdin.on("error", next);
+      child.on("close", (code) => {
+        if (code === 0) done(true);
+        else next();
+      });
+      child.stdin.end(text);
+    };
+    attempt(0);
   }
   resetComposer() {
     this.sent = [];
@@ -197,7 +230,12 @@ class App {
   }
   async leave() {
     const s = this.session;
+    if (!s) return;
     s.off("change", this.paint);
+    if (this.onNetwork) {
+      s.off("network", this.onNetwork);
+      this.onNetwork = null;
+    }
     this.session = null;
     this.mode = "lobby";
     this.target = this.draft = this.error = "";
@@ -206,12 +244,20 @@ class App {
     this.scroll = this.offset = 0;
     this.focus = 1;
     this.paint();
-    try {
-      await s.close();
-    } catch (e) {
-      this.error = clean(e.message);
-      this.paint();
-    }
+    const prev = this.closing;
+    const closeOne = s.close().catch((e) => {
+      if (!this.session) {
+        this.error = clean(e.message);
+        this.paint();
+      }
+    });
+    const closing = (prev ? Promise.all([prev, closeOne]) : closeOne).finally(
+      () => {
+        if (this.closing === closing) this.closing = null;
+      },
+    );
+    this.closing = closing;
+    await closing;
   }
   async join() {
     const name = this.name.trim();
@@ -236,16 +282,22 @@ class App {
     s.bitrate = this.bitrate;
     this.volumeIndex = 0;
     s.on("change", this.paint);
-    s.on("network", () => {
+    this.onNetwork = () => {
       if (
         this.session === s &&
         (this.mode === "network" || this.mode === "stats")
       ) {
         this.paint();
       }
-    });
+    };
+    s.on("network", this.onNetwork);
     this.mode = "room";
     try {
+      if (this.closing) {
+        this.paint();
+        await this.closing;
+      }
+      if (this.session !== s || s.closed) return;
       await s.start(
         name,
         target,
@@ -295,7 +347,7 @@ class App {
   openDevices(Engine, store) {
     const setup = this.mode === "welcome";
     const close = (saved) => {
-      this.picker.finish("");
+      this.picker.finish("", true);
       this.picker = null;
       if (!this.session) {
         this.options.skipAudio = !saved && (setup || this.options.skipAudio);
@@ -522,7 +574,10 @@ class App {
       if (k === "return" || k === "tab") this.mode = "chat";
       if (k === "up") this.offset = Math.max(0, this.offset - 1);
       if (k === "down") {
-        this.offset = Math.min(s.people.length - 1, this.offset + 1);
+        this.offset = Math.min(
+          Math.max(0, s.people.length - 1),
+          this.offset + 1,
+        );
       }
       if (k === "pageup") {
         this.scroll = Math.min(

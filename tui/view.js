@@ -5,41 +5,73 @@ const themes = {
   "Tokyo Night": "1a1b26 24283b c0caf5 9aa5ce 9ece6a 7aa2f7 f7768e",
 };
 const names = Object.keys(themes);
+const paletteCache = new Map();
 function palette(theme, depth) {
-  const colors = themes[theme]
-    .split(" ")
-    .map((hex) => hex.match(/../g).map((s) => parseInt(s, 16)));
-  return (index, bg = false) => {
-    if (depth < 8) return "";
-    const rgb = colors[index];
-    const cube = rgb.map((x) => Math.max(0, Math.round((x - 55) / 40)));
-    const code =
-      depth >= 24
-        ? "2;" + rgb.join(";")
-        : "5;" + (16 + 36 * cube[0] + 6 * cube[1] + cube[2]);
-    return "\x1b[" + (bg ? 48 : 38) + ";" + code + "m";
-  };
+  const bucket = depth >= 24 ? 24 : depth >= 8 ? 8 : 1;
+  const key = theme + ":" + bucket;
+  let fn = paletteCache.get(key);
+  if (fn) return fn;
+  if (bucket === 1) {
+    fn = () => "";
+  } else {
+    const colors = themes[theme]
+      .split(" ")
+      .map((hex) => hex.match(/../g).map((s) => parseInt(s, 16)));
+    const codes = colors.map((rgb) => {
+      if (bucket === 24) return "2;" + rgb.join(";");
+      const cube = rgb.map((x) => Math.max(0, Math.round((x - 55) / 40)));
+      return "5;" + (16 + 36 * cube[0] + 6 * cube[1] + cube[2]);
+    });
+    const fg = codes.map((code) => "\x1b[38;" + code + "m");
+    const bg = codes.map((code) => "\x1b[48;" + code + "m");
+    fn = (index, isBg = false) => (isBg ? bg[index] : fg[index]);
+  }
+  paletteCache.set(key, fn);
+  return fn;
 }
+const ASCII_PRINTABLE = /^[\x20-\x7e]*$/;
+const CONTROL_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+const MARK_RE = /\p{Mark}/u;
+const WIDE_RE =
+  /[\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{1f000}-\u{1faff}\u{20000}-\u{3ffff}]/u;
 function clean(s) {
-  return String(s ?? "")
-    .slice(0, 2048)
-    .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, " ")
-    .normalize("NFC");
+  const str = String(s ?? "").slice(0, 2048);
+  if (ASCII_PRINTABLE.test(str)) return str;
+  return str.replace(CONTROL_RE, " ").normalize("NFC");
 }
 function width(c) {
-  return /\p{Mark}/u.test(c)
-    ? 0
-    : /[\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{1f000}-\u{1faff}\u{20000}-\u{3ffff}]/u.test(
-          c,
-        )
-      ? 2
-      : 1;
+  const code = c.charCodeAt(0);
+  if (code >= 0x20 && code <= 0x7e) return 1;
+  return MARK_RE.test(c) ? 0 : WIDE_RE.test(c) ? 2 : 1;
 }
 function wrap(s, n, words = false) {
+  if (n <= 0) return [""];
+  const str = clean(s);
+  if (ASCII_PRINTABLE.test(str)) {
+    if (str.length <= n) return [str];
+    const lines = [];
+    let start = 0;
+    while (str.length - start > n) {
+      const cut = start + n;
+      if (words && str.charCodeAt(cut) !== 32) {
+        const gap = str.lastIndexOf(" ", cut - 1);
+        if (gap > start) {
+          lines.push(str.slice(start, gap));
+          start = gap + 1;
+          continue;
+        }
+      }
+      lines.push(str.slice(start, cut));
+      start = cut;
+      if (words && str.charCodeAt(start) === 32) start++;
+    }
+    lines.push(str.slice(start));
+    return lines;
+  }
   const lines = [];
   let line = "",
     used = 0;
-  for (const c of clean(s)) {
+  for (const c of str) {
     const size = width(c);
     if (used + size > n) {
       const gap = words && c !== " " ? line.lastIndexOf(" ") : -1;
@@ -61,16 +93,39 @@ function wrap(s, n, words = false) {
   return lines;
 }
 function fit(s, n) {
-  const line = wrap(s, n)[0];
-  return line.padEnd(
-    line.length + n - Array.from(line).reduce((a, c) => a + width(c), 0),
-  );
+  if (n <= 0) return "";
+  const str = String(s ?? "").slice(0, 2048);
+  if (ASCII_PRINTABLE.test(str)) {
+    if (str.length >= n) return str.slice(0, n);
+    return str + " ".repeat(n - str.length);
+  }
+  const cleaned = str.replace(CONTROL_RE, " ").normalize("NFC");
+  let line = "";
+  let used = 0;
+  for (const c of cleaned) {
+    const size = width(c);
+    if (used + size > n) break;
+    line += c;
+    used += size;
+  }
+  return used < n ? line + " ".repeat(n - used) : line;
 }
 function tail(s, n) {
-  const chars = Array.from(clean(s)).reverse();
-  return Array.from(wrap(chars.join(""), n)[0])
-    .reverse()
-    .join("");
+  if (n <= 0) return "";
+  const str = clean(s);
+  if (ASCII_PRINTABLE.test(str)) {
+    return str.length <= n ? str : str.slice(str.length - n);
+  }
+  const chars = Array.from(str);
+  let used = 0;
+  let start = chars.length;
+  while (start > 0) {
+    const size = width(chars[start - 1]);
+    if (used + size > n) break;
+    used += size;
+    start--;
+  }
+  return chars.slice(start).join("");
 }
 function render(app, cols, rows, depth = 24) {
   if (app.picker) return app.picker.render(cols, rows, depth, app.theme);

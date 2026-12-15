@@ -43,4 +43,14 @@ test("OpusCodec calculateRMS returns correct energy level", (t) => {
   }
   const rms = OpusCodec.calculateRMS(loud);
   t.is(Math.round(rms), 1000, "Constant 1000 amplitude has ~1000 RMS");
+
+  // Unaligned (odd byteOffset) and odd-length buffers match aligned RMS safely
+  const raw = Buffer.alloc(1922);
+  const unaligned = raw.subarray(1, 1921);
+  loud.copy(unaligned);
+  t.is(OpusCodec.calculateRMS(unaligned), rms, "Unaligned buffer matches RMS");
+  const oddLen = Buffer.alloc(5);
+  oddLen.writeInt16LE(1000, 0);
+  oddLen.writeInt16LE(1000, 2);
+  t.is(Math.round(OpusCodec.calculateRMS(oddLen)), 1000, "Odd length safe");
 });

@@ -10,6 +10,7 @@ class Session extends EventEmitter {
     this.people = [];
     this.history = [];
     this.active = new Map();
+    this.activeTimers = new Map();
     this.status = "Connecting";
     this.mic = "Off";
     this.vad = 150;
@@ -31,6 +32,11 @@ class Session extends EventEmitter {
     if (this.history.length > 160) this.history.shift();
     this.changed();
   }
+  clearSpeak(id) {
+    clearTimeout(this.activeTimers.get(id));
+    this.activeTimers.delete(id);
+    this.active.delete(id);
+  }
   speak(id) {
     if (this.closed) return;
     const fresh = !this.active.has(id);
@@ -38,13 +44,21 @@ class Session extends EventEmitter {
     if (!fresh) return;
     this.changed();
     const expire = () => {
-      if (this.closed) return;
+      this.activeTimers.delete(id);
+      if (this.closed || !this.active.has(id)) return;
       const left = this.active.get(id) - Date.now();
-      if (left > 0) return setTimeout(expire, left).unref();
+      if (left > 0) {
+        const timer = setTimeout(expire, left);
+        timer.unref();
+        this.activeTimers.set(id, timer);
+        return;
+      }
       this.active.delete(id);
       this.changed();
     };
-    setTimeout(expire, 550).unref();
+    const timer = setTimeout(expire, 550);
+    timer.unref();
+    this.activeTimers.set(id, timer);
   }
   async start(name, target, textOnly, bootstrap) {
     this.name = name;
@@ -91,7 +105,7 @@ class Session extends EventEmitter {
         this.setTalking(false);
       }
       if (!room.recovering.has(p.peerId)) this.volumes.delete(p.peerId);
-      this.active.delete(p.peerId);
+      this.clearSpeak(p.peerId);
       this.audio?.removePeer(p.peerId);
       refresh();
       this.log(
@@ -164,11 +178,13 @@ class Session extends EventEmitter {
     const previous = this.audio;
     this.stopKeys();
     this.switching = true;
+    this.previousAudio = previous;
     this.mic = "Switching";
     this.room.setMute(true);
     this.audio = null;
     try {
       await previous.close();
+      this.previousAudio = null;
       if (this.closed) throw new Error("Session closed");
       if (!this.openAudio(preferences)) {
         await this.audio.close();
@@ -176,6 +192,7 @@ class Session extends EventEmitter {
         throw new Error("Device switch failed. Check chat for details.");
       }
     } finally {
+      this.previousAudio = null;
       this.switching = false;
       this.changed();
     }
@@ -266,7 +283,14 @@ class Session extends EventEmitter {
     if (this.closed) return;
     this.stopKeys();
     this.closed = true;
-    await Promise.all([this.audio?.close(), this.room?.leave()]);
+    for (const timer of this.activeTimers.values()) clearTimeout(timer);
+    this.activeTimers.clear();
+    this.active.clear();
+    await Promise.all([
+      this.previousAudio?.close(),
+      this.audio?.close(),
+      this.room?.leave(),
+    ]);
   }
 }
 function randomRoom() {
