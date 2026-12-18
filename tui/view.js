@@ -1,139 +1,589 @@
 const { invite } = require("../lib/invite");
-const themes = {
-  "Paron Night": "0b0f14 111820 d8e2ed 91a3b8 45e6b0 64cfff ff8094",
-  "Catppuccin Mocha": "1e1e2e 313244 cdd6f4 a6adc8 a6e3a1 cba6f7 f38ba8",
-  "Tokyo Night": "1a1b26 24283b c0caf5 9aa5ce 9ece6a 7aa2f7 f7768e",
+const {
+  screen,
+  editor,
+  cursorAt,
+  cells,
+  clean,
+  wrap,
+  fit,
+  palette,
+  names,
+  suffix,
+} = require("./screen");
+const { roomView } = require("./room-view");
+const { targets } = require("./mouse");
+
+const wordmark = [
+  "██████▄   ▄████▄   ██████▄   ▄████▄   ██▄   ██",
+  "██   ██  ██    ██  ██   ██  ██    ██  ███▄  ██",
+  "██████▀  ████████  ██████▀  ██    ██  ██ ▀▄ ██",
+  "██       ██    ██  ██  ▀██  ██    ██  ██  ▀███",
+  "██       ██    ██  ██   ██   ▀████▀   ██   ▀██",
+];
+const keys = {
+  mute: "M",
+  sound: "D",
+  volume: "V",
+  invite: "I",
+  settings: "S",
+  favorite: "F",
+  help: "?",
+  compact: "C",
+  audio: "F5",
 };
-const names = Object.keys(themes);
-const paletteCache = new Map();
-function palette(theme, depth) {
-  const bucket = depth >= 24 ? 24 : depth >= 8 ? 8 : 1;
-  const key = theme + ":" + bucket;
-  let fn = paletteCache.get(key);
-  if (fn) return fn;
-  if (bucket === 1) {
-    fn = () => "";
-  } else {
-    const colors = themes[theme]
-      .split(" ")
-      .map((hex) => hex.match(/../g).map((s) => parseInt(s, 16)));
-    const codes = colors.map((rgb) => {
-      if (bucket === 24) return "2;" + rgb.join(";");
-      const cube = rgb.map((x) => Math.max(0, Math.round((x - 55) / 40)));
-      return "5;" + (16 + 36 * cube[0] + 6 * cube[1] + cube[2]);
+
+function prompt(ui, app) {
+  const { w, h, part, row, rule, caret, paired, full } = ui;
+  const { mode, session: s } = app;
+  const commands = mode === "commands";
+  const selected = mode === "lobby" && app.lobbyIndex !== -1;
+  const active = mode !== "room" && !selected;
+  const key = commands ? "query" : s ? "draft" : app.focus ? "target" : "name";
+  const value = app[key];
+  const pos = app.cursor[key] ?? Array.from(value).length;
+  const hint = commands
+    ? " Find a command"
+    : s
+      ? active
+        ? "Write a message  ·  @ people"
+        : "Press Enter to chat"
+      : app.focus
+        ? "Room name or invite link"
+        : "Display name";
+  const input = editor(
+    value,
+    pos,
+    w - 7,
+    active ? Math.min(4, 1 + Math.floor((h - 13) / 3)) : 1,
+  );
+  const y = h - 3 - input.rows.length;
+  rule(y, active ? 3 : 7);
+  input.rows.forEach((text, i) => {
+    if (!commands) {
+      ui.click(y + i + 1, 0, w, (col) => {
+        if (app[key] !== value) return;
+        app.lobbyIndex = -1;
+        if (mode === "room") app.mode = "chat";
+        app.cursor[key] = cursorAt(input, i, Math.max(0, col - 5));
+        app.error = "";
+        app.paint();
+      });
+    }
+    const prefix = i ? "     " : commands ? "  ❯ /" : "  ❯  ";
+    const cmd = commands && value ? app.commands[app.choice]?.[0] : null;
+    if (cmd?.startsWith(value.toLowerCase()) && cmd.length > value.length) {
+      ui.click(y + i + 1, 5, w - 5, "tab");
+      row(
+        y + i + 1,
+        part(prefix, 5, 5),
+        part(value, value.length),
+        part(cmd.slice(value.length) + "   ⇥ Tab", w - 5 - value.length, 3),
+      );
+    } else {
+      row(
+        y + i + 1,
+        part(prefix, 5, active ? 5 : 3),
+        part(value ? text : hint, w - 5, value && active ? 2 : 3),
+      );
+    }
+  });
+  rule(h - 2, active ? 3 : 7);
+  if (active) caret(y + 1 + input.y, 5 + input.x);
+  if (app.error) full(h - 1, app.error, 6);
+  else if (commands) {
+    const hint =
+      w >= 52
+        ? "↑↓ Select    Tab Complete    Enter Run    Esc Back"
+        : "↑↓ Select   Enter Run   Esc Back";
+    full(h - 1, hint, 3);
+    ui.links(h - 1, 2, hint, {
+      "↑": "up",
+      "↓": "down",
+      "Tab Complete": "tab",
+      "Enter Run": "return",
+      "Esc Back": "escape",
     });
-    const fg = codes.map((code) => "\x1b[38;" + code + "m");
-    const bg = codes.map((code) => "\x1b[48;" + code + "m");
-    fn = (index, isBg = false) => (isBg ? bg[index] : fg[index]);
+  } else if (mode === "welcome") {
+    paired(h - 1, "Enter  Continue", "Esc  Quit", 5);
+    ui.click(h - 1, 2, 15, "return");
+    ui.click(h - 1, w - 11, 9, "escape");
+  } else if (!s) {
+    const who = app.focus ? app.name.trim() || "Guest" : "Display name";
+    const hint = selected
+      ? "Enter Open   Esc Back"
+      : app.focus
+        ? "Enter Join   ↑↓ Menu"
+        : "Enter Next   Tab Back";
+    paired(
+      h - 1,
+      !app.focus && w >= 60
+        ? "Display name    Ctrl+U Clear"
+        : w >= 60
+          ? who +
+            "   ·   " +
+            (app.options.textOnly || app.options.skipAudio
+              ? "Text only"
+              : app.options.demo
+                ? "Demo"
+                : "Join muted")
+          : who,
+      hint,
+      3,
+      selected ? 5 : 3,
+    );
+    ui.links(h - 1, w - cells(hint) - 2, hint, {
+      "Enter Join": "return",
+      "Enter Open": "return",
+      "Esc Back": "escape",
+      "↑↓ Menu": "down",
+      "Enter Next": "return",
+      "Tab Back": "tab",
+    });
+    ui.click(h - 1, 2, Math.min(cells(who), w - cells(hint) - 4), "tab");
+    if (!app.focus && w >= 60) ui.click(h - 1, 18, 12, "clear");
+  } else if (active) {
+    const info = app.mention
+      ? "↑↓  Tab Insert  Esc Back"
+      : !s.canSend
+        ? "Waiting for peers   Esc Hold"
+        : w >= 72
+          ? "Enter Send    Esc Hold    ↑↓ History    Ctrl+K Commands"
+          : "Enter Send   Esc Hold";
+    paired(
+      h - 1,
+      info,
+      w < cells(info) + 14 ? "" : Array.from(value).length + " / 512",
+      s.canSend ? 3 : 5,
+      Array.from(value).length >= 512 ? 6 : 3,
+    );
+    ui.links(h - 1, 2, info, {
+      "Enter Send": "return",
+      "Esc Hold": "escape",
+      "Esc Back": "escape",
+      "↑": "up",
+      "↓": "down",
+      "Ctrl+K Commands": "palette",
+      "Tab Insert": "tab",
+    });
+  } else {
+    const narrow = w < 67;
+    const left = app.draft
+      ? narrow
+        ? "Enter Resume"
+        : "Enter Resume    / Commands"
+      : app.compact
+        ? narrow
+          ? "C Expand"
+          : "C Expand    / Commands    I Invite"
+        : narrow
+          ? "/ Commands"
+          : "/ Commands    I Invite    ? Keys";
+    const right = narrow
+      ? s.demo
+        ? "Esc Leave  P Talk"
+        : "? Keys   Esc Leave"
+      : (s.demo ? "P Speaker   " : "") + "Esc Leave   Q Quit";
+    paired(h - 1, left, right, 3, 3);
+    ui.links(h - 1, 2, left, {
+      "/ Commands": "palette",
+      "I Invite": "i",
+      "? Keys": "?",
+      "Enter Resume": "return",
+      "C Expand": "c",
+    });
+    ui.links(h - 1, w - cells(right) - 2, right, {
+      "? Keys": "?",
+      "Esc Leave": "escape",
+      "P Talk": "p",
+      "P Speaker": "p",
+      "Q Quit": "q",
+    });
   }
-  paletteCache.set(key, fn);
-  return fn;
+  return y;
 }
-const ASCII_PRINTABLE = /^[\x20-\x7e]*$/;
-const CONTROL_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
-const MARK_RE = /\p{Mark}/u;
-const WIDE_RE =
-  /[\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{1f000}-\u{1faff}\u{20000}-\u{3ffff}]/u;
-function clean(s) {
-  const str = String(s ?? "").slice(0, 2048);
-  if (ASCII_PRINTABLE.test(str)) return str;
-  return str.replace(CONTROL_RE, " ").normalize("NFC");
+
+function mentions(ui, app, bottom) {
+  const mention = app.mention;
+  const { names, index } = mention;
+  const size = Math.min(4, names.length);
+  const start = Math.max(0, Math.min(index - 1, names.length - size));
+  ui.wheel(bottom - size, size, 0, ui.w, ui.navigate);
+  names.slice(start, start + size).forEach((name, i) => {
+    const active = start + i === index;
+    ui.full(
+      bottom - size + i,
+      (active ? "❯ @" : "  @") + name,
+      active ? 5 : 2,
+      active ? 1 : 0,
+    );
+    ui.click(bottom - size + i, 0, ui.w, () => {
+      if (app.mention?.names[start + i] !== name) return;
+      app.mentionIndex = start + i;
+      app.key("tab");
+    });
+  });
+  return bottom - size;
 }
-function width(c) {
-  const code = c.charCodeAt(0);
-  if (code >= 0x20 && code <= 0x7e) return 1;
-  return MARK_RE.test(c) ? 0 : WIDE_RE.test(c) ? 2 : 1;
+
+function menu(ui, app, bottom) {
+  const { w, part, row, paired } = ui;
+  const matches = app.commands;
+  const max = Math.min(7, bottom - 3);
+  const size = Math.max(1, Math.min(matches.length, max));
+  const first = Math.max(
+    0,
+    Math.min(app.choice - Math.floor(size / 2), matches.length - size),
+  );
+  const top = bottom - size - 1;
+  ui.wheel(top, size + 1, 0, w, ui.navigate);
+  paired(
+    top,
+    "Commands",
+    matches.length ? app.choice + 1 + " / " + matches.length : "",
+    3,
+  );
+  for (let i = 0; i < size; i++) {
+    const index = first + i,
+      item = matches[index];
+    if (!item) {
+      ui.full(top + 1, "No match · Ctrl+U to clear", 3);
+      ui.click(top + 1, 2, 26, "clear");
+      break;
+    }
+    const [cmd, label, key = keys[cmd] || ""] = item;
+    ui.click(top + 1 + i, 0, w, () => {
+      if (app.commands[index]?.[0] !== cmd) return;
+      app.choice = index;
+      return app.key("return");
+    });
+    const active = index === app.choice,
+      bg = active ? 1 : 0;
+    const end = w < 47 ? 0 : 8;
+    const n = w >= 65 ? 21 : 15;
+    row(
+      top + 1 + i,
+      part((active ? "  ❯ /" : "    /") + cmd, n, active ? 5 : 2, bg),
+      part(label, w - n - end, active ? 2 : 3, bg),
+      part(key, end, 3, bg),
+    );
+  }
+  return top;
 }
-function wrap(s, n, words = false) {
-  if (n <= 0) return [""];
-  const str = clean(s);
-  if (ASCII_PRINTABLE.test(str)) {
-    if (str.length <= n) return [str];
-    const lines = [];
-    let start = 0;
-    while (str.length - start > n) {
-      const cut = start + n;
-      if (words && str.charCodeAt(cut) !== 32) {
-        const gap = str.lastIndexOf(" ", cut - 1);
-        if (gap > start) {
-          lines.push(str.slice(start, gap));
-          start = gap + 1;
-          continue;
+
+function lobby(ui, app, bottom) {
+  const { w, center, centered, part } = ui;
+  const welcome = app.mode === "welcome";
+  const actions = app.lobbyActions;
+  const span = Math.min(38, w - 4);
+  const spaced = bottom >= 22;
+  const height = welcome
+    ? 4
+    : actions.length * (spaced ? 2 : 1) + (bottom >= 16 ? 2 : 0);
+  const big = bottom >= height + 8 && w >= 50;
+  const gap = big ? 2 : 1;
+  let y = Math.max(0, Math.floor((bottom - height - gap - (big ? 5 : 1)) / 2));
+  if (big) {
+    wordmark.forEach((line, i) => center(y++, line, [2, 8, 9, 10, 3][i]));
+  } else center(y++, "▂▅█▃  P A R O N", 2);
+  y += gap;
+  if (welcome) {
+    center(y++, "Welcome to Paron");
+    center(y++, "What should people call you?", 3);
+    center(
+      y + 1,
+      app.options.textOnly
+        ? "Text chat only"
+        : "Next, choose your audio devices.",
+      3,
+    );
+    return;
+  }
+  ui.wheel(0, bottom, 0, w, ui.navigate);
+  const left = Math.floor((w - span) / 2);
+  actions.forEach(([action, title, key], i) => {
+    const current = i === app.lobbyIndex;
+    const label =
+      action === "favorites" && app.favorites.length
+        ? title + " (" + app.favorites.length + ")"
+        : title;
+    const bg = current ? 1 : 0;
+    centered(
+      y,
+      span,
+      part(current ? " ❯ " : "", 3, 5, bg),
+      part(label, span - 9, current ? 5 : 2, bg),
+      part(key, 6, 3, bg),
+    );
+    ui.click(y, left, span, () => app.lobbyAction(action));
+    y += spaced ? 2 : 1;
+  });
+  if (bottom >= 16) {
+    const hint =
+      app.options.mouse === false
+        ? "F6  Mouse off    Ctrl+K  Commands"
+        : "Ctrl+K  Commands    Ctrl+C  Quit";
+    const row = y + (spaced ? 0 : 1);
+    center(row, hint, 3);
+    ui.links(row, Math.floor((w - cells(hint)) / 2), hint, {
+      "Ctrl+K  Commands": "palette",
+      "Ctrl+C  Quit": "interrupt",
+    });
+  }
+}
+function panel(ui, app, status) {
+  const { w, h, full, part, row, rule, paired } = ui;
+  const { session: s, mode, theme } = app;
+  const bottom = h - 1;
+  const footer = (text, actions = {}) => {
+    full(bottom, text, 3);
+    ui.links(bottom, 2, text, {
+      "Esc Back": "escape",
+      "Esc Save": "escape",
+      "Esc Clear": "escape",
+      "↑": "up",
+      "↓": "down",
+      "←": "left",
+      "→": "right",
+      ...actions,
+    });
+  };
+  if (["settings", "volume", "favorites", "network"].includes(mode)) {
+    ui.wheel(0, h, 0, w, ui.navigate);
+  }
+  const titles = {
+    settings: "Settings",
+    favorites: "Favorites",
+    volume: "Speaker volume",
+    network: "Network",
+    stats: "Audio statistics",
+    help: "Keyboard shortcuts",
+    invite: "Invite a friend",
+  };
+  const detail =
+    mode === "settings" && app.options.profileId
+      ? "Profile " + app.options.profileId.slice(0, 8)
+      : s?.title || status;
+  paired(0, titles[mode], fit(detail, Math.max(8, w - 26)).trimEnd(), 2);
+  rule(1);
+  rule(bottom - 1);
+  const option = (i, active, title, value = "", tint = 2) => {
+    const bg = active ? 1 : 0;
+    const n = cells(value) + 2;
+    row(
+      i,
+      part(active ? "  ❯ " : "", 4, 5, bg),
+      part(title, w - n - 4, active ? 5 : tint, bg),
+      part(value, n, active ? 2 : 3, bg),
+    );
+  };
+  if (mode === "settings") {
+    const opts = [
+      ["Theme", theme],
+      ["Voice threshold", app.vad || "Always on"],
+      ["Opus bitrate", app.bitrate / 1000 + " kbps"],
+      app.canChooseDevices
+        ? ["Audio devices", s ? "Switch  ↗" : "Test / select"]
+        : [
+            "Colors",
+            ui.depth >= 24
+              ? "TrueColor"
+              : ui.depth >= 8
+                ? "256"
+                : ui.depth >= 4
+                  ? "16"
+                  : "Plain",
+          ],
+    ];
+    const step = h >= 16 ? 2 : 1;
+    opts.forEach(([a, b], i) => {
+      const y = 3 + i * step;
+      const adjustable = i < 3;
+      const value = adjustable ? "‹ " + b + " ›" : String(b);
+      option(y, i === app.setting, a, value);
+      if (!adjustable) {
+        if (app.canChooseDevices) ui.click(y, 0, w, "a");
+        return;
+      }
+      const arrow = w - 2 - cells(value);
+      ui.click(y, 0, w, (col) => {
+        app.setting = i;
+        if (col >= arrow - 1 && col <= arrow + 1) return app.key("left");
+        if (col >= w - 4) return app.key("right");
+        app.paint();
+      });
+    });
+    const hint = [
+      "Use ← and → to preview themes.",
+      "Lower to pick up softer voices. Zero sends continuously.",
+      "Higher quality uses more data for each listener.",
+      s
+        ? "Switch devices and mute the mic."
+        : "Select devices or compare a recording in PCM and Opus.",
+    ][app.setting];
+    wrap(hint, w - 4, true).forEach((line, i) =>
+      full(4 + step * 4 + i, line, 3),
+    );
+    footer(
+      app.setting === 3
+        ? "Enter Devices    Esc Save & back"
+        : "↑↓ Select    ←→ Adjust    Esc Save",
+      { "Enter Devices": "return", "Esc Save & back": "escape" },
+    );
+  } else if (mode === "favorites") {
+    const count = h - 6;
+    const list = app.matchingFavorites;
+    const start = Math.max(0, app.favoriteIndex - count + 1);
+    const q = suffix(app.favoriteQuery, w - 6);
+    full(2, q ? "/ " + q : "Type to filter by room name", q ? 5 : 3);
+    if (q) ui.caret(2, 4 + cells(q));
+    if (!app.favorites.length) {
+      full(3, "No saved rooms yet");
+      full(5, "Press F in a room to save it.", 3);
+    } else if (!list.length) {
+      full(4, "No match · Esc to clear", 3);
+      ui.click(4, 2, 23, "escape");
+    }
+    list.slice(start, start + count).forEach((item, i) => {
+      const active = i + start === app.favoriteIndex;
+      option(i + 4, active, item.name, active ? "Enter ↵" : "");
+      ui.click(i + 4, 0, w, () => {
+        if (app.matchingFavorites[start + i] !== item) return;
+        app.favoriteIndex = start + i;
+        return app.key("return");
+      });
+    });
+    footer(
+      app.favoriteQuery
+        ? "Enter Join   Del Remove   Esc Clear"
+        : "Enter Join   Del Remove   Esc Back",
+      { "Enter Join": "return", "Del Remove": "delete" },
+    );
+  } else if (mode === "volume") {
+    const peers = s.people.slice(1);
+    const selected = Math.min(app.volumeIndex, peers.length - 1);
+    const start = Math.max(0, selected - (h - 6));
+    if (!peers.length) full(3, "Waiting for peers", 3);
+    peers.slice(start, start + h - 5).forEach((m, i) => {
+      const level = s.volumes.get(m.peerId) ?? 100;
+      const n = w >= 58 ? 21 : 11;
+      const bars = Math.round((n * level) / 200);
+      const meter = "━".repeat(bars) + "─".repeat(n - bars);
+      option(
+        3 + i,
+        start + i === selected,
+        m.name,
+        meter + "  " + (level ? String(level + "%").padStart(5) : "Muted"),
+      );
+      ui.click(3 + i, 0, w, (col) => {
+        const index = s.people.findIndex((p) => p.peerId === m.peerId) - 1;
+        if (index < 0) return;
+        app.volumeIndex = index;
+        const x = col - (w - n - 9);
+        if (x >= 0 && x < n) {
+          const value = Math.round((20 * x) / (n - 1)) * 10;
+          s.adjustVolume(m.peerId, value - (s.volumes.get(m.peerId) ?? 100));
         }
-      }
-      lines.push(str.slice(start, cut));
-      start = cut;
-      if (words && str.charCodeAt(start) === 32) start++;
+        app.paint();
+      });
+    });
+    footer("↑↓ Speaker    ←→ Level    Esc Back");
+  } else if (mode === "invite") {
+    const link = s.demo || !s.code ? s.code : invite(s.code);
+    full(2, "Invite link", 3);
+    wrap(link || "Connecting...", w - 4).forEach((v, i) => {
+      full(3 + i, v, 5, 1);
+      if (!s.demo && s.code) ui.click(3 + i, 2, cells(v), "c");
+    });
+    if (!s.demo && s.code) {
+      full(6, "Legacy code", 3);
+      wrap(s.code, w - 4).forEach((v, i) => full(7 + i, v, 2, 1));
     }
-    lines.push(str.slice(start));
-    return lines;
-  }
-  const lines = [];
-  let line = "",
-    used = 0;
-  for (const c of str) {
-    const size = width(c);
-    if (used + size > n) {
-      const gap = words && c !== " " ? line.lastIndexOf(" ") : -1;
-      if (gap > 0) {
-        lines.push(line.slice(0, gap));
-        line = line.slice(gap + 1);
-        used = Array.from(line).reduce((a, ch) => a + width(ch), 0);
-      } else {
-        lines.push(line);
-        line = "";
-        used = 0;
-        if (words && c === " ") continue;
-      }
+    if (!s.demo) {
+      full(
+        10,
+        app.copyNotice || "Share only with your group.",
+        app.copyNotice ? 4 : 3,
+      );
     }
-    line += c;
-    used += size;
+    if (!s.demo && h >= 16) full(12, "Paste the link into the lobby.", 3);
+    footer(s.demo || !s.code ? "Esc Back" : "C Copy invite    Esc Back", {
+      "C Copy invite": "c",
+    });
+  } else if (mode === "help") {
+    const rows = [
+      ["Chat", "Enter / Space"],
+      ["Commands", "/  Ctrl+K"],
+      ...(["Muted", "On"].includes(s.mic)
+        ? [["Mic / Sound / Levels", "M  D  V"]]
+        : []),
+      [s.demo ? "Invite" : "Invite / Save", s.demo ? "I" : "I  F"],
+      ["Settings / Compact", "S  C"],
+      ["History / Latest", "PgUp PgDn End"],
+      ["People", "↑ ↓"],
+      ...(s.demo
+        ? [["Demo speaker", "P"]]
+        : app.canChooseDevices
+          ? [["Devices", "F5"]]
+          : []),
+      ["Leave / Quit", "Esc  Q"],
+    ];
+    rows.forEach(([a, b], i) => paired(i + 2, a, b, 2, 5));
+    if (h >= 15) {
+      paired(
+        h - 3,
+        "Mouse " + (app.options.mouse === false ? "off" : "on"),
+        "F6",
+        3,
+        5,
+      );
+    }
+    footer("Esc Back");
+  } else if (mode === "network") {
+    const peers = s.room.networkStats();
+    const index = Math.min(app.networkIndex, peers.length - 1);
+    const peer = peers[index];
+    if (peer) {
+      paired(2, peer.name, index + 1 + " / " + peers.length, 5);
+      const ms = (n) => (n === null ? "--" : Math.round(n) + " ms");
+      [
+        ["Round trip", ms(peer.rtt)],
+        ["Arrival jitter", ms(peer.jitter)],
+        ["Buffer target", ms(peer.target)],
+        ["Sequence gaps", peer.gaps ?? "--"],
+        ["Send skips", peer.skipped ?? "--"],
+      ].forEach(([a, b], i) => paired(4 + i, a, String(b), 3, 2));
+      if (peer.target === null) full(10, "Legacy peer", 3);
+    } else {
+      full(3, s.room.recovering.size ? "Reconnecting" : "Waiting for peers", 3);
+    }
+    footer(s.audio ? "↑↓ Peer   Tab Audio   Esc Back" : "↑↓ Peer   Esc Back", {
+      "Tab Audio": "tab",
+    });
+  } else if (mode === "stats") {
+    const stats = s.audio?.getStats();
+    if (stats) {
+      [
+        ["Device backend", stats.backend],
+        ["Mix / VAD", stats.dsp],
+        ["Max queue now", stats.queueMs + " ms"],
+        ["Peak queue", stats.peakQueueMs + " ms"],
+        ["Queue drops", stats.queueDrops],
+        ["Output skips", stats.outputSkips],
+        ["Invalid packets", stats.invalidPackets],
+      ].forEach(([a, b], i) =>
+        paired(3 + i, a, String(b), 3, i >= 4 && b ? 6 : 2),
+      );
+    } else full(4, "Audio unavailable", 3);
+    footer(s.room ? "Tab Network    Esc Back" : "Esc Back", {
+      "Tab Network": "tab",
+    });
   }
-  lines.push(line);
-  return lines;
 }
-function fit(s, n) {
-  if (n <= 0) return "";
-  const str = String(s ?? "").slice(0, 2048);
-  if (ASCII_PRINTABLE.test(str)) {
-    if (str.length >= n) return str.slice(0, n);
-    return str + " ".repeat(n - str.length);
-  }
-  const cleaned = str.replace(CONTROL_RE, " ").normalize("NFC");
-  let line = "";
-  let used = 0;
-  for (const c of cleaned) {
-    const size = width(c);
-    if (used + size > n) break;
-    line += c;
-    used += size;
-  }
-  return used < n ? line + " ".repeat(n - used) : line;
-}
-function tail(s, n) {
-  if (n <= 0) return "";
-  const str = clean(s);
-  if (ASCII_PRINTABLE.test(str)) {
-    return str.length <= n ? str : str.slice(str.length - n);
-  }
-  const chars = Array.from(str);
-  let used = 0;
-  let start = chars.length;
-  while (start > 0) {
-    const size = width(chars[start - 1]);
-    if (used + size > n) break;
-    used += size;
-    start--;
-  }
-  return chars.slice(start).join("");
-}
+
 function render(app, cols, rows, depth = 24) {
   if (app.picker) return app.picker.render(cols, rows, depth, app.theme);
   const { session: s, mode, theme } = app;
-  const w = Math.min(116, cols - 1);
-  const h = Math.min(rows, 42);
-  const p = palette(theme, depth);
-  const lines = Array(rows).fill("");
   const status =
     s?.status === "Joined"
       ? s.canSend
@@ -142,8 +592,25 @@ function render(app, cols, rows, depth = 24) {
           ? "Reconnecting"
           : "Waiting for peers"
       : s?.status || (app.options.demo ? "Demo" : "Lobby");
-  if (w < 37 || h < 13) {
+  if (cols < 38 || rows < 13) {
+    const w = cols - 1,
+      h = rows,
+      p = palette(theme, depth),
+      lines = Array(rows).fill("");
     if (s && mode === "room" && w >= 31 && h >= 7) {
+      const { click, wheel, links, navigate } = targets(lines, app, 0, 0, w);
+      wheel(1, h - 4, 0, w, navigate);
+      if (["Muted", "On"].includes(s.mic)) {
+        click(h - 3, 0, 4 + s.micLabel.length, "m");
+        click(h - 3, 7 + s.micLabel.length, 9, "d");
+        if (!s.keys) {
+          links(h - 2, 0, "M Mic   D Sound", { "M Mic": "m", "D Sound": "d" });
+        }
+      }
+      links(h - 1, 0, "Esc Leave   Q Quit", {
+        "Esc Leave": "escape",
+        "Q Quit": "q",
+      });
       const count = h - 4;
       const start = Math.min(app.offset, Math.max(0, s.people.length - count));
       const line = (i, t, color = 2) => {
@@ -182,372 +649,38 @@ function render(app, cols, rows, depth = 24) {
     lines[0] = "Resize to 38 x 13 or Q to quit".slice(0, Math.max(0, w));
     return lines;
   }
-  const x = " ".repeat(Math.floor((cols - w) / 2));
-  const y = Math.floor((rows - h) / 2);
-  const part = (text, n, color = 2, bg = 0) =>
-    p(bg, true) + p(color) + fit(text, n);
-  const row = (i, ...chunks) => {
-    lines[i + y] = x + chunks.join("");
-  };
-  const full = (i, text, color = 2, bg = 0) =>
-    row(i, part("  " + text, w, color, bg));
-  const label = (i, a, b) =>
-    row(i, part("  " + a, w - b.length - 2, 5, 1), part(b, b.length + 2, 3, 1));
-  const saved = s && app.favorites.some((f) => f.code === s.code);
-  label(
-    0,
-    "PARON   /   " + (saved ? "* " : "") + (s?.title || "Voice"),
-    status,
+
+  const main = ["lobby", "welcome", "room", "chat", "commands"].includes(mode);
+  const ui = screen(
+    cols,
+    rows,
+    theme,
+    depth,
+    main ? 112 : 70,
+    main ? Infinity : 18,
+    app,
   );
-  const bottom = h - 1;
-  const field = (i, key, active = true) => {
-    const chars = Array.from(app[key]);
-    const pos = app.cursor[key] ?? chars.length;
-    if (!active) return full(i, app[key], 3, 1);
-    const prefix = key === "draft" ? "> " : "";
-    const first = tail(chars.slice(0, pos).join(""), w - prefix.length - 5);
-    const rest = chars.slice(pos).join("");
-    full(i, prefix + first + "|" + rest, 5, 1);
-  };
-  if (mode === "welcome") {
-    full(2, "Welcome to Paron", 5);
-    full(4, "Choose a display name", 4);
-    field(5, "name");
-    full(
-      7,
-      app.options.textOnly
-        ? "Text chat only"
-        : "Next, select your audio devices.",
-      3,
-    );
-    full(8, "You enter rooms muted.", 3);
-    full(10, app.error || "", 6);
-    full(bottom, "Enter Continue    Esc Quit", 3, 1);
-  } else if (mode === "settings") {
-    full(
-      2,
-      "Settings" +
-        (app.options.profileId
-          ? "   /   Profile " + app.options.profileId.slice(0, 8)
-          : ""),
-      5,
-    );
-    const opts = [
-      ["Theme", theme],
-      ["Voice threshold", app.vad || "Always on"],
-      ["Opus bitrate", app.bitrate / 1000 + " kbps"],
-      !app.options.demo && !app.options.textOnly && (!s || s.audio)
-        ? ["A  Audio devices", s ? "Switch" : "Select / test"]
-        : ["Colors", depth >= 24 ? "TrueColor" : depth >= 8 ? "256" : "Plain"],
-    ];
-    opts.forEach(([a, b], i) =>
-      full(
-        4 + i * 2,
-        (i === app.setting ? "> " : "  ") + fit(a, 16) + b,
-        i === app.setting ? 4 : 2,
-        i === app.setting ? 1 : 0,
-      ),
-    );
-    full(bottom, "Up/Down   Left/Right   Esc back", 3, 1);
-  } else if (mode === "favorites") {
-    full(2, "Favorites   " + app.favorites.length, 5);
-    if (!app.favorites.length) full(4, "Press F in a room to save it.", 3);
-    const first = Math.max(0, app.favoriteIndex - h + 6);
-    app.favorites.slice(first, first + h - 5).forEach((item, i) => {
-      const active = first + i === app.favoriteIndex;
-      full(
-        i + 4,
-        (active ? "> " : "  ") + item.name,
-        active ? 4 : 2,
-        active ? 1 : 0,
-      );
-    });
-    full(bottom, "Enter Join   Del Remove   Esc Back", 3, 1);
-  } else if (!s) {
-    if (app.options.skipAudio || app.options.textOnly) full(1, "Text only", 3);
-    full(2, "Display name", 3);
-    field(3, "name", app.focus === 0);
-    full(5, "Room name or invite", 3);
-    field(6, "target", app.focus === 1);
-    full(
-      app.focus === 0 ? 2 : 5,
-      app.focus === 0 ? "> Display name" : "> Room name or invite",
-      4,
-    );
-    full(8, "Enter  Join    F2  New room", 2);
-    full(9, "Tab    Switch  F3  Settings", 3);
-    full(10, "F4     Favorites (" + app.favorites.length + ")", 3);
-    full(bottom, app.error || "Esc  Quit", app.error ? 6 : 3, 1);
-  } else if (mode === "network") {
-    const peers = s.room.networkStats();
-    const index = Math.min(app.networkIndex, peers.length - 1);
-    const peer = peers[index];
-    if (peer) {
-      full(2, index + 1 + "/" + peers.length + "   " + peer.name, 5);
-      const ms = (n) => (n === null ? "--" : Math.round(n) + " ms");
-      const entries = [
-        ["Round trip", ms(peer.rtt)],
-        ["Arrival jitter", ms(peer.jitter)],
-        ["Buffer target", ms(peer.target)],
-        ["Sequence gaps", peer.gaps ?? "--"],
-        ["Send skips", peer.skipped ?? "--"],
-      ];
-      entries.forEach(([label, value], i) =>
-        full(4 + i, fit(label, 19) + value),
-      );
-      if (peer.target === null) full(10, "Legacy peer", 3);
-    } else {
-      full(2, s.room.recovering.size ? "Reconnecting" : "Waiting for peers", 3);
-    }
-    full(
-      bottom,
-      s.audio
-        ? "Up/Down Peer   Tab Audio   Esc Back"
-        : "Up/Down Peer   Esc Back",
-      3,
-      1,
-    );
-  } else if (mode === "stats") {
-    const stats = s.audio?.getStats();
-    full(2, "Audio statistics", 5);
-    if (stats) {
-      const entries = [
-        ["Device backend", stats.backend],
-        ["Mix / VAD", stats.dsp],
-        ["Max queue now", stats.queueMs + " ms"],
-        ["Peak queue", stats.peakQueueMs + " ms"],
-        ["Queue drops", stats.queueDrops],
-        ["Output skips", stats.outputSkips],
-        ["Invalid packets", stats.invalidPackets],
-      ];
-      entries.forEach(([label, value], i) =>
-        full(i + 4, fit(label, 19) + value),
-      );
-    } else full(4, "Audio unavailable", 3);
-    full(bottom, s.room ? "Tab Network    Esc Back" : "Esc  Back", 3, 1);
-  } else if (mode === "volume") {
-    full(2, "Local volume", 5);
-    const peers = s.people.slice(1);
-    const selected = Math.min(app.volumeIndex, peers.length - 1);
-    const start = Math.max(0, selected - (h - 6));
-    if (!peers.length) full(4, "Waiting for peers", 3);
-    peers.slice(start, start + h - 5).forEach((m, i) => {
-      const current = start + i === selected;
-      const level = s.volumes.get(m.peerId) ?? 100;
-      full(
-        4 + i,
-        (current ? "> " : "  ") +
-          fit(m.name, w - 12) +
-          (level ? level + "%" : "Muted"),
-        current ? 4 : 2,
-        current ? 1 : 0,
-      );
-    });
-    full(bottom, "Up/Down   Left/Right   Esc back", 3, 1);
-  } else if (mode === "invite") {
-    full(2, "Invite", 5);
-    const link = s.demo || !s.code ? s.code : invite(s.code);
-    wrap(link || "Connecting...", w - 4).forEach((v, i) =>
-      full(4 + i, v, 4, 1),
-    );
-    if (!s.demo && s.code) {
-      full(7, "Legacy code", 3);
-      wrap(s.code, w - 4).forEach((v, i) => full(i + 8, v, 2, 1));
-    }
-    full(10, app.copyNotice || "Share only with your group.", 3);
-    full(bottom, s.demo ? "Esc  Back" : "C Copy invite   Esc Back", 3, 1);
-  } else if (mode === "help") {
-    const help = [
-      "Enter   Chat   /  Commands",
-      process.platform === "win32" && s.audio?.running
-        ? "M Mic   /ptt   /hotkeys"
-        : "M       Toggle microphone",
-      "D Sound    V Speaker volume",
-      "I       Show invite",
-      "S Settings   C Compact   F Save",
-      "PgUp/Dn Scroll chat",
-      "Up/Down Scroll people",
-      "Q       Quit",
-      "Esc     Leave for lobby",
-      s.demo ? "P       Change demo speaker" : "",
-    ];
-    help.forEach((v, i) => full(i + 2, v));
-    full(bottom, "Esc  Back", 3, 1);
-  } else {
-    const compact = app.compact && mode === "room";
-    const wide = !compact && w >= 74;
-    const left = wide ? Math.min(30, Math.floor(w * 0.32)) : w;
-    const body = h - 6;
-    const count =
-      wide || compact ? body : Math.min(Math.floor(body / 2), s.people.length);
-    const start = Math.min(app.offset, Math.max(0, s.people.length - count));
-    const people = s.people.slice(start, start + count).map((m) => {
-      const status = m.isMuted
-        ? "mute"
-        : s.active.has(m.peerId)
-          ? "talk"
-          : m.isSelf
-            ? "you"
-            : "";
-      return (
-        part(
-          (m.isSelf ? "> " : "  ") + m.name,
-          left - 7,
-          status === "talk" ? 4 : m.isSelf ? 5 : 2,
-        ) + part(status, 7, status === "mute" ? 6 : status === "talk" ? 4 : 3)
-      );
-    });
-    if (compact) {
-      full(
-        1,
-        "People   " + s.people.length + (s.keys ? "    Global F9 / F10" : ""),
-        3,
-        1,
-      );
-      people.forEach((v, i) => row(2 + i, v));
-      full(
-        h - 4,
-        "Mic  " +
-          s.micLabel +
-          "    Sound  " +
-          (!["Muted", "On"].includes(s.mic) || s.deaf ? "Off" : "On"),
-        4,
-        1,
-      );
-      full(
-        h - 2,
-        app.draft ? "Enter  Resume draft" : "C Expand    Enter Chat    / Menu",
-      );
-      full(bottom, "? Keys   Esc Leave   Q Quit", 3, 1);
-      return lines;
-    }
-    const cw = wide ? w - left : w;
-    const chatHeight = wide ? body : body - count - 1;
-    const messages = [];
-    const cacheKey = [cw, theme, depth].join("/");
-    for (const msg of s.history) {
-      if (msg.cacheKey === cacheKey) {
-        messages.push(...msg.lines);
-        continue;
-      }
-      const prefix =
-        msg.time + "  " + (msg.name ? fit(msg.name, 10).trimEnd() + "  " : "");
-      const indent = Array.from(prefix).reduce((n, c) => n + width(c), 2);
-      msg.lines = wrap(msg.text, cw - indent - 1, true).map(
-        (t, i) =>
-          part(i ? "" : "  " + prefix, indent, msg.name ? 5 : 3) +
-          part(t, cw - indent, msg.name ? 2 : 3),
-      );
-      msg.cacheKey = cacheKey;
-      messages.push(...msg.lines);
-    }
-    app.chatLines = messages.length;
-    app.chatHeight = chatHeight;
-    const commands = mode === "commands" ? app.commands : null;
-    const size = commands
-      ? Math.min(6, chatHeight, Math.max(1, commands.length))
-      : 0;
-    const visible = chatHeight - size;
-    const end = Math.max(visible, messages.length - app.scroll);
-    const chat = messages.slice(Math.max(0, end - visible), end);
-    const range =
-      s.people.length > count ? start + 1 + "-" + (start + count) + "/" : "";
-    const heading = part("  People  " + range + s.people.length, left, 3, 1);
-    const chatLabel = part(
-      "  Chat" +
-        (commands ? "   /   Commands" : app.scroll ? "   /   history" : ""),
-      cw,
-      3,
-      1,
-    );
-    if (wide) row(1, heading, chatLabel);
-    else {
-      row(1, heading);
-      row(2 + count, chatLabel);
-    }
-    for (let i = 0; i < count; i++) row(2 + i, people[i] || part("", left));
-    for (let i = 0; i < visible; i++) {
-      if (wide) {
-        row(2 + i, people[i] || part("", left), chat[i] || part("", cw));
-      } else row(3 + count + i, chat[i] || part("", cw));
-    }
-    full(
-      h - 4,
-      "Mic  " +
-        s.micLabel +
-        "    Sound  " +
-        (!["Muted", "On"].includes(s.mic) ? "Off" : s.deaf ? "Off" : "On") +
-        (s.keys?.ptt
-          ? " PTT F8"
-          : s.keys
-            ? wide
-              ? "     Global   F9 Mic   F10 Sound"
-              : " Global"
-            : ""),
-      s.mic === "On" ? 4 : 3,
-      1,
-    );
-    if (mode === "commands") {
-      const first = Math.max(
-        0,
-        Math.min(app.choice - 1, commands.length - size),
-      );
-      for (let i = 0; i < size; i++) {
-        const index = first + i;
-        const selected = index === app.choice;
-        const command = commands[index];
-        const line = command
-          ? (selected ? "> " : "  ") + fit("/" + command[0], 11) + command[1]
-          : "No match";
-        const menu = part("  " + line, cw, selected ? 4 : 3, selected ? 1 : 0);
-        const peopleIndex = body - size + i;
-        row(
-          h - 4 - size + i,
-          ...(wide ? [people[peopleIndex] || part("", left), menu] : [menu]),
-        );
-      }
-      full(h - 2, "/" + app.query + "|", 5, 1);
-      full(
+  if (!main) panel(ui, app, status);
+  else {
+    let bottom = prompt(ui, app);
+    if (mode === "commands") bottom = menu(ui, app, bottom);
+    else if (app.mention) bottom = mentions(ui, app, bottom);
+    if (s) {
+      const saved = app.favorites.some((f) => f.code === s.code);
+      roomView(
+        ui,
+        app,
         bottom,
-        wide
-          ? "Up/Down  Select    Tab  Complete    Enter  Run    Esc  Back"
-          : "Tab Fill   Enter Run   Esc Back",
-        3,
+        status,
+        (saved ? "★ " : "") + (s.title || "Room"),
       );
-      return lines;
+    } else if (mode !== "commands") lobby(ui, app, bottom);
+    else if (bottom > 8) {
+      wordmark.forEach((line, i) => {
+        if (ui.w >= 50) ui.center(Math.floor((bottom - 5) / 2) + i, line, 3);
+      });
     }
-    if (mode === "chat") {
-      field(h - 2, "draft");
-      if (app.error || Array.from(app.draft).length >= 512) {
-        full(bottom, app.error || "512 / 512   Enter Send   Esc Hold", 6, 1);
-        return lines;
-      }
-    } else if (app.draft) full(h - 2, "Enter  Resume draft", 5, 1);
-    else {
-      full(
-        h - 2,
-        !["Muted", "On"].includes(s.mic)
-          ? "Enter Chat   / Commands   I Invite"
-          : wide
-            ? "Enter Chat   / Commands   M Mic   D Sound   C Compact   S Settings"
-            : "Enter Chat   / Commands   M Mic",
-        2,
-      );
-    }
-    full(
-      bottom,
-      mode === "chat"
-        ? s.canSend
-          ? wide
-            ? "Enter  Send    Esc  Hold    Up/Down  History    Ctrl+K  Commands"
-            : "Enter Send   Esc Hold   Ctrl+K Menu"
-          : "Waiting for peers   Esc  Hold"
-        : "? Keys   Esc Leave   Q Quit" +
-            (s.demo ? (wide ? "    P Speaker" : "  P Talk") : ""),
-      mode === "chat" && !s.canSend ? 6 : 3,
-      1,
-    );
   }
-  return lines;
+  return ui.lines;
 }
 module.exports = { render, names, clean, wrap, fit, palette };

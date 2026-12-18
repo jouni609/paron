@@ -4,25 +4,29 @@ Terminal voice and text chat over encrypted peer-to-peer connections. No account
 
 ## Windows x64 preview
 
-Download **paron.exe** from [GitHub Releases](https://github.com/jouni609/paron/releases) and double-click it. On first launch, Windows tar.exe extracts the runtime into `%LOCALAPPDATA%\Paron\versions`. Later launches reuse it. If tar.exe is unavailable, download **paron-0.1.0-alpha.2-win-x64.zip** and extract the whole folder.
+Download **paron.exe** from [GitHub Releases](https://github.com/jouni609/paron/releases) and double-click it. On first launch, Windows tar.exe extracts the runtime into `%LOCALAPPDATA%\Paron\versions`. Later launches reuse it. If tar.exe is unavailable, download **paron-0.1.0-alpha.5-win-x64.zip** and extract the whole folder.
 
 Compare `Get-FileHash .\paron.exe` with the matching line in **SHA256SUMS.txt**. The unsigned portable preview includes Node, PortAudio, Opus WASM and the Windows native modules. It targets Windows 10 and 11 x64. Windows Terminal is recommended. You can also launch from PowerShell or CMD.
 
 ## Quick start
 
 1. Enter a display name. Choose a microphone and playback device with the arrow keys and Enter.
-2. With headphones on, press Enter on **Test audio** for a three-second local recording and playback. Press **T** to save. **Esc** skips audio setup and keeps chat available.
+2. With headphones on, press Enter on **Test audio** for a three-second local recording and playback. Press **B** to compare one recording in PCM and Opus. Press **T** to save. **Esc** skips audio setup and keeps chat available.
 3. Press **F2** for a random room. Alternatively, enter a shared room name and press Enter.
 4. Press **I** then **C** to copy an invite. Your friend pastes it into the lobby room field and presses Enter.
 5. Press **M** when ready to speak. Every live join starts muted.
 
-Subsequent launches open the lobby. Use **F3** then **A** to change devices or enable voice after skipping setup. Use `paron.exe --no-audio` for text only and `paron.exe --demo` for an offline preview.
+Click a menu item or control to use it. Scroll over chat to read earlier messages and click the history heading to catch up. Click a speaker’s name to adjust their volume. **F6** toggles mouse capture for terminal text selection. Start with `paron.exe --no-mouse` to leave capture off.
+
+Subsequent launches open the lobby. Type directly into the prompt, use the arrows and Enter to choose an action, or press Tab to edit your name. Use **F5** to change devices or enable voice after skipping setup. Use `paron.exe --no-audio` for text only and `paron.exe --demo` for an offline preview.
 
 | Control             | Action                                                            |
 | ------------------- | ----------------------------------------------------------------- |
 | Enter / Esc         | Compose or send / close a panel or leave a room                   |
+| @ then Tab          | Insert a participant’s name in a draft                            |
+| PgUp / PgDn / End   | Read history or jump to the latest messages                       |
 | M / D / V           | Toggle mic / incoming sound / speaker levels                      |
-| / or Ctrl+K         | Command menu                                                      |
+| / or Ctrl+K         | Search commands by name or action                                 |
 | /ptt                | Enable global push-to-talk. Hold F8 to speak, F9 locks or unlocks |
 | /hotkeys            | Toggle global F9 mic and F10 sound controls                       |
 | /audio              | Switch devices during a call                                      |

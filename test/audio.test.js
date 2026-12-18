@@ -62,7 +62,7 @@ test("VAD restores the last 40 ms, stays open for 200 ms and forgets prior audio
   t.is(codec.encodeChunks(frame(0), 0).length, 1);
   codec.destroy();
 });
-test("output pressure skips queued audio until drain and teardown stops playback", (t) => {
+test("short output stalls preserve the next frame and teardown stops playback", (t) => {
   const a = new Audio();
   a.running = true;
   const written = [];
@@ -78,7 +78,10 @@ test("output pressure skips queued audio until drain and teardown stops playback
     a.mixer.push("a", frame(i), 20 * i);
     a.playFrame(20 * i);
   }
-  t.alike(written, [1, 3]);
+  t.alike(written, [1, 2]);
+  a.ao.emit("drain");
+  a.playFrame(80);
+  t.alike(written, [1, 2, 3]);
   const sink = a.ao;
   a.stop();
   t.is(sink.listenerCount("drain"), 0);
@@ -137,8 +140,8 @@ test("audio diagnostics separate overflow, expiry, blocked output and invalid in
     dsp: "JS",
     queueMs: 0,
     peakQueueMs: 120,
-    queueDrops: 6,
-    outputSkips: 1,
+    queueDrops: 8,
+    outputSkips: 0,
     invalidPackets: 1,
   });
   audio.stop();

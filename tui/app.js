@@ -1,5 +1,5 @@
 const { Session, randomRoom } = require("./session");
-const { clean, names } = require("./view");
+const { clean, names, filterText } = require("./screen");
 const rates = [24000, 48000, 96000];
 const { parseTarget, invite } = require("../lib/invite");
 
@@ -13,6 +13,7 @@ class App {
     this.name = clean(options.name || "Guest").slice(0, 24);
     this.target = options.target || "";
     this.focus = 1;
+    this.lobbyIndex = -1;
     if (options.setup) {
       this.mode = "welcome";
       this.focus = 0;
@@ -23,6 +24,7 @@ class App {
     this.networkIndex = 0;
     this.compact = !!options.compact;
     this.favoriteIndex = 0;
+    this.favoriteQuery = "";
     this.favorites = Array.isArray(options.favorites)
       ? options.favorites
           .filter(
@@ -67,6 +69,11 @@ class App {
     }
     if (this.persist() === false) return;
     s.log("", index >= 0 ? "Removed from favorites" : "Saved to favorites");
+  }
+  scrollChat(lines) {
+    const max = Math.max(0, (this.chatLines || 0) - (this.chatHeight || 0));
+    this.scroll = Math.max(0, Math.min(max, this.scroll + lines));
+    this.paint();
   }
   toggleCompact() {
     this.compact = !this.compact;
@@ -141,6 +148,10 @@ class App {
     this.historyIndex = -1;
     this.savedDraft = this.draft = this.query = "";
     this.back = "room";
+    this.historyTail = null;
+    this.unread = 0;
+    this.mentionIndex = 0;
+    this.hideMentions = false;
     delete this.cursor.draft;
   }
   recall(direction) {
@@ -152,7 +163,77 @@ class App {
     this.draft = this.sent[this.historyIndex] ?? this.savedDraft;
     delete this.cursor.draft;
   }
-  get commands() {
+  get lobbyActions() {
+    return [
+      ["new", "Create a room", "F2"],
+      ["favorites", "Favorites", "F4"],
+      ...(this.canChooseDevices
+        ? [["audio", "Audio devices & test", "F5"]]
+        : []),
+      ["settings", "Settings", "F3"],
+      ["name", "Change display name", "Tab"],
+    ];
+  }
+  get matchingFavorites() {
+    const query = this.favoriteQuery.toLowerCase();
+    return this.favorites.filter((item) =>
+      item.name.toLowerCase().includes(query),
+    );
+  }
+  get mention() {
+    if (this.mode !== "chat" || this.hideMentions) return null;
+    const pos = this.cursor.draft ?? Array.from(this.draft).length;
+    const prefix = Array.from(this.draft).slice(0, pos).join("");
+    const match = prefix.match(/(?:^|\s)@([^\s@]*)$/u);
+    if (!match) return null;
+    const query = match[1].toLowerCase();
+    const names = this.session.people
+      .filter((m) => !m.isSelf)
+      .map((m) => clean(m.name).trim())
+      .filter((name) => name && name.toLowerCase().startsWith(query));
+    if (!names.length) return null;
+    return {
+      names,
+      index: Math.min(this.mentionIndex, names.length - 1),
+      pos,
+      from: pos - Array.from(match[1]).length,
+    };
+  }
+  completeMention({ names, index, pos, from }) {
+    const chars = Array.from(this.draft);
+    const insert = Array.from(names[index] + (chars[pos] === " " ? "" : " "));
+    chars.splice(from, pos - from, ...insert);
+    if (chars.length > 512) this.error = "Too long. Limit 512";
+    else {
+      this.draft = chars.join("");
+      this.cursor.draft = from + insert.length;
+    }
+    this.mentionIndex = 0;
+  }
+  lobbyAction(action) {
+    this.mode = "lobby";
+    this.lobbyIndex = -1;
+    if (action === "name") {
+      this.focus = 0;
+    } else if (action === "new") {
+      if (!this.name.trim()) {
+        this.focus = 0;
+        this.error = "Enter a display name";
+      } else {
+        this.target = randomRoom();
+        delete this.cursor.target;
+        return this.join();
+      }
+    } else if (action === "audio") {
+      return this.openDevices();
+    } else if (action === "favorites" || action === "settings") {
+      this.favoriteQuery = "";
+      this.favoriteIndex = this.setting = 0;
+      this.mode = action;
+    }
+    this.paint();
+  }
+  get roomActions() {
     const s = this.session;
     const audio = ["Muted", "On"].includes(s.mic);
     return [
@@ -189,17 +270,49 @@ class App {
       ["compact", this.compact ? "Show chat" : "Hide chat"],
       ...(!s.demo && s.code ? [["favorite", "Toggle favorite"]] : []),
       ["help", "Keyboard shortcuts"],
-    ].filter(([name]) => name.startsWith(this.query.toLowerCase()));
+    ];
+  }
+  get commands() {
+    const items = this.session ? this.roomActions : this.lobbyActions;
+    const query = this.query.toLowerCase().trim();
+    const direct = items.filter(([name]) => name.startsWith(query));
+    if (!query) return direct;
+    const terms = query.split(/\s+/);
+    return direct.concat(
+      items.filter(([name, text]) => {
+        const label = name + " " + text.toLowerCase();
+        return (
+          !name.startsWith(query) && terms.every((term) => label.includes(term))
+        );
+      }),
+    );
+  }
+  get canChooseDevices() {
+    return (
+      !this.options.demo &&
+      !this.options.textOnly &&
+      (!this.session || !!this.session.audio)
+    );
   }
   commandKey(k) {
     const matches = this.commands;
     const selected = matches[this.choice]?.[0];
-    if (k === "/" && !this.query && !this.draft) {
-      this.mode = "chat";
-      this.edit("draft", "/", 512);
-    } else if (k === "escape" || (k === "backspace" && !this.query)) {
+    if (k === "/" && !this.query && (!this.session || !this.draft)) {
+      this.mode = this.session ? "chat" : "lobby";
+      if (!this.session) this.focus = 1;
+      this.edit(
+        this.session ? "draft" : "target",
+        "/",
+        this.session ? 512 : 128,
+      );
+    } else if (
+      k === "escape" ||
+      k === "palette" ||
+      (k === "backspace" && !this.query)
+    ) {
       this.mode = this.back;
     } else if (k === "return" && selected) {
+      if (!this.session) return this.lobbyAction(selected);
       this.mode = this.back;
       if (selected === "audio") this.openDevices();
       else if (selected === "favorite") this.toggleFavorite();
@@ -214,13 +327,16 @@ class App {
         this.setting = 0;
         this.mode = "settings";
       } else this.mode = selected;
-    } else if (k === "tab" && selected) {
+    } else if ((k === "tab" || k === "right") && selected) {
       this.query = selected;
       this.choice = 0;
     } else if ((k === "up" || k === "down") && matches.length) {
       this.choice =
         (this.choice + matches.length + (k === "up" ? -1 : 1)) % matches.length;
-    } else if (k === "backspace" || /^[a-z]$/i.test(k)) {
+    } else if (k === "clear" || k === "word") {
+      this.query = k === "clear" ? "" : this.query.replace(/\S+\s*$/, "");
+      this.choice = 0;
+    } else if (k === "backspace" || /^[a-z0-9 ]$/i.test(k)) {
       this.query =
         k === "backspace"
           ? this.query.slice(0, -1)
@@ -243,6 +359,7 @@ class App {
     this.resetComposer();
     this.scroll = this.offset = 0;
     this.focus = 1;
+    this.lobbyIndex = -1;
     this.paint();
     const prev = this.closing;
     const closeOne = s.close().catch((e) => {
@@ -260,6 +377,7 @@ class App {
     await closing;
   }
   async join() {
+    this.lobbyIndex = -1;
     const name = this.name.trim();
     let target;
     try {
@@ -272,11 +390,15 @@ class App {
     if (!name || !target) {
       this.mode = "lobby";
       if (!name) this.focus = 0;
-      this.error = "Enter a name and a room";
+      this.error = !name
+        ? "Enter a display name"
+        : "Enter a room or press F2 to create";
       this.paint();
       return;
     }
     const s = (this.session = new Session(this.options.demo));
+    this.setting = 0;
+    this.error = "";
     this.networkIndex = 0;
     s.vad = this.vad;
     s.bitrate = this.bitrate;
@@ -328,6 +450,12 @@ class App {
       while (pos && /\s/.test(chars[pos - 1])) pos--;
       while (pos && !/\s/.test(chars[pos - 1])) pos--;
       chars.splice(pos, end - pos);
+    } else if (k === "wordleft") {
+      while (pos && /\s/.test(chars[pos - 1])) pos--;
+      while (pos && !/\s/.test(chars[pos - 1])) pos--;
+    } else if (k === "wordright") {
+      while (pos < chars.length && !/\s/.test(chars[pos])) pos++;
+      while (pos < chars.length && /\s/.test(chars[pos])) pos++;
     } else if (k === "left") pos = Math.max(0, pos - 1);
     else if (k === "right") pos = Math.min(chars.length, pos + 1);
     else if (k === "home") pos = 0;
@@ -388,6 +516,11 @@ class App {
     if (typeof k === "object") {
       const text = clean(k.paste.replace(/[\r\n\t]+/g, " ")).trim();
       if (!text) return;
+      this.hideMentions = true;
+      if (this.mode === "lobby") {
+        this.lobbyIndex = -1;
+        if (/^paron:\/\//i.test(text)) this.focus = 1;
+      }
       if (this.mode === "room") this.mode = "chat";
       if (
         this.mode !== "welcome" &&
@@ -415,6 +548,15 @@ class App {
     const cmd = k.toLowerCase();
     if (this.mode !== "invite") this.copyNotice = "";
     if (k === "interrupt") return this.quit();
+
+    if (
+      k === "f5" &&
+      ["lobby", "settings", "room"].includes(this.mode) &&
+      this.canChooseDevices
+    ) {
+      this.lobbyIndex = -1;
+      return this.openDevices();
+    }
     if (this.mode === "welcome") {
       if (k === "escape") return this.quit();
       if (k === "return") {
@@ -423,12 +565,18 @@ class App {
         else return this.openDevices();
       } else this.edit("name", k, 24);
     } else if (this.mode === "commands") {
-      this.commandKey(k);
+      const result = this.commandKey(k);
+      this.paint();
+      return result;
     } else if (
-      s &&
-      ["room", "chat"].includes(this.mode) &&
-      (k === "palette" || (k === "/" && (this.mode === "room" || !this.draft)))
+      ["room", "chat", "lobby"].includes(this.mode) &&
+      (k === "palette" ||
+        (k === "/" &&
+          (s
+            ? this.mode === "room" || !this.draft
+            : this.focus && !this.target)))
     ) {
+      this.lobbyIndex = -1;
       this.back = this.mode;
       this.mode = "commands";
       this.query = "";
@@ -462,10 +610,8 @@ class App {
       }
     } else if (this.mode === "settings") {
       if (
-        cmd === "a" &&
-        !this.options.demo &&
-        !this.options.textOnly &&
-        (!s || s.audio)
+        this.canChooseDevices &&
+        (cmd === "a" || (k === "return" && this.setting === 3))
       ) {
         return this.openDevices();
       }
@@ -474,7 +620,8 @@ class App {
         this.persist();
       }
       if (k === "up" || k === "down") {
-        this.setting = (this.setting + (k === "up" ? 2 : 1)) % 3;
+        const total = this.canChooseDevices ? 4 : 3;
+        this.setting = (this.setting + total + (k === "up" ? -1 : 1)) % total;
       }
       if (k === "left" || k === "right") {
         const d = k === "left" ? -1 : 1;
@@ -492,7 +639,7 @@ class App {
             s.bitrate = this.bitrate;
             s.audio?.codec?.encoder.setBitrate(this.bitrate);
           }
-        } else {
+        } else if (this.setting === 1) {
           this.vad = Math.min(500, Math.max(0, this.vad + 10 * d));
           if (s) {
             s.vad = this.vad;
@@ -501,44 +648,72 @@ class App {
         }
       }
     } else if (this.mode === "favorites") {
-      const n = this.favorites.length;
-      if (k === "escape" || k === "f4") this.mode = "lobby";
+      const list = this.matchingFavorites;
+      const n = list.length;
+      if (
+        (k === "escape" && this.favoriteQuery) ||
+        k === "clear" ||
+        k === "backspace" ||
+        (Array.from(k).length === 1 && clean(k) === k)
+      ) {
+        this.favoriteQuery = filterText(this.favoriteQuery, k);
+        this.favoriteIndex = 0;
+      } else if (k === "escape" || k === "f4") this.mode = "lobby";
       else if (n && (k === "up" || k === "down")) {
         this.favoriteIndex =
           (this.favoriteIndex + (k === "up" ? -1 : 1) + n) % n;
       } else if (n && k === "delete") {
-        this.favorites.splice(this.favoriteIndex, 1);
+        this.favorites.splice(
+          this.favorites.indexOf(list[this.favoriteIndex]),
+          1,
+        );
         this.favoriteIndex = Math.max(0, Math.min(this.favoriteIndex, n - 2));
         this.persist();
       } else if (n && k === "return") {
-        this.target = this.favorites[this.favoriteIndex].code;
+        this.target = list[this.favoriteIndex].code;
         this.focus = 1;
         this.mode = "lobby";
         delete this.cursor.target;
         return this.join();
       }
     } else if (!s) {
-      if (k === "escape") return this.quit();
-      if (k === "tab" || k === "up" || k === "down") {
+      const actions = this.lobbyActions;
+      const shortcut = actions.find(
+        (item) => item[2].toLowerCase() === k && k !== "tab",
+      );
+      if (shortcut) return this.lobbyAction(shortcut[0]);
+      if (k === "escape") {
+        if (this.lobbyIndex !== -1) this.lobbyIndex = -1;
+        else if (!this.focus) this.focus = 1;
+        else return this.quit();
+      } else if (k === "tab") {
+        this.lobbyIndex = -1;
         this.focus = 1 - this.focus;
-      } else if (k === "f4") {
-        this.favoriteIndex = 0;
-        this.mode = "favorites";
-      } else if (k === "f3") this.mode = "settings";
-      else if (k === "f2") {
-        if (!this.name.trim()) {
-          this.focus = 0;
-          this.error = "Enter a display name";
-          return this.paint();
+      } else if (k === "up" || k === "down") {
+        const count = actions.length + 1;
+        this.lobbyIndex =
+          ((this.lobbyIndex + 1 + (k === "up" ? -1 : 1) + count) % count) - 1;
+      } else if (k === "return") {
+        if (this.lobbyIndex !== -1) {
+          return this.lobbyAction(actions[this.lobbyIndex][0]);
         }
-        this.target = randomRoom();
-        delete this.cursor.target;
-        return this.join();
-      } else if (k === "return" && this.focus === 1) return this.join();
-      else if (k === "return") this.focus = 1;
-      else this.edit(this.focus ? "target" : "name", k, this.focus ? 128 : 24);
+        if (this.focus) return this.join();
+        if (this.name.trim()) this.focus = 1;
+        else this.error = "Enter a display name";
+      } else {
+        this.lobbyIndex = -1;
+        this.edit(this.focus ? "target" : "name", k, this.focus ? 128 : 24);
+      }
     } else if (this.mode === "chat") {
-      if (k === "up" || k === "down") this.recall(k === "up" ? 1 : -1);
+      const mention = this.mention;
+      this.hideMentions = false;
+      this.mentionIndex = 0;
+      if (mention && (k === "up" || k === "down")) {
+        const n = mention.names.length;
+        this.mentionIndex = (mention.index + n + (k === "up" ? -1 : 1)) % n;
+      } else if (mention && k === "tab") this.completeMention(mention);
+      else if (mention && k === "escape") this.hideMentions = true;
+      else if (k === "up" || k === "down") this.recall(k === "up" ? 1 : -1);
       else if (k === "escape") this.mode = "room";
       else if (k === "return") {
         const text = this.draft.trim();
@@ -571,7 +746,7 @@ class App {
       if (cmd === "v") this.mode = "volume";
       if (cmd === "c") this.toggleCompact();
       if (cmd === "f") this.toggleFavorite();
-      if (k === "return" || k === "tab") this.mode = "chat";
+      if (k === "return" || k === "tab" || k === " ") this.mode = "chat";
       if (k === "up") this.offset = Math.max(0, this.offset - 1);
       if (k === "down") {
         this.offset = Math.min(
@@ -579,13 +754,12 @@ class App {
           this.offset + 1,
         );
       }
-      if (k === "pageup") {
-        this.scroll = Math.min(
-          Math.max(0, (this.chatLines || 0) - (this.chatHeight || 0)),
-          this.scroll + 4,
+      if (k === "end") this.scroll = 0;
+      if (k === "pageup" || k === "pagedown") {
+        return this.scrollChat(
+          (k === "pageup" ? 1 : -1) * Math.max(1, (this.chatHeight || 0) - 2),
         );
       }
-      if (k === "pagedown") this.scroll = Math.max(0, this.scroll - 4);
       if (cmd === "p" && s.demo) {
         const next = s.active.has(1) ? 2 : s.active.has(2) ? null : 1;
         s.active.clear();

@@ -91,6 +91,36 @@ test("mic check waits for explicit start, then uses the selected endpoints", (t)
   t.ok(ui.message.includes("unavailable"));
 });
 
+test("compare captures once and prepares the same 150 frames for PCM and Opus", (t) => {
+  const { ui, runs } = setup();
+  const Codec = require("../lib/codec");
+  const reference = new Codec();
+  t.teardown(() => {
+    ui.finish("");
+    reference.destroy();
+    runs[0]?.codec?.destroy();
+  });
+  let playback;
+  ui.replay = (audio, packets, raw, encoded) => {
+    playback = { audio, packets, raw, encoded };
+  };
+  for (const key of ["return", "return", "return", "return", "b"]) ui.key(key);
+  const audio = runs[0];
+  t.ok(audio.options.rawCapture);
+  audio.codec = new Codec();
+  const sample = Buffer.alloc(1920 * 151);
+  for (let i = 0; i < 151; i++) sample.fill(i, i * 1920, (i + 1) * 1920);
+  audio.emit("pcm", sample.subarray(0, 9999));
+  t.ok(ui.render(38, 14, 1).join("").includes("0.1 / 3 s"));
+  audio.emit("pcm", sample.subarray(9999));
+  t.is(runs.length, 1);
+  t.ok(playback.raw && playback.audio.isMuted);
+  t.is(playback.packets.length, 150);
+  t.ok(Buffer.concat(playback.packets).equals(sample.subarray(0, 1920 * 150)));
+  const encoded = reference.encodeChunks(sample.subarray(0, 1920 * 150));
+  t.ok(encoded.every((frame, i) => frame.buffer.equals(playback.encoded[i])));
+});
+
 test("missing and replaced endpoints never start the mic check", (t) => {
   const { ui, runs, devices } = setup();
   t.teardown(() => ui.finish(""));

@@ -21,6 +21,7 @@ function main() {
     stdout.write(diff(previous, next));
     previous = next;
   }
+  stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J");
   const detach = listen(
     stdin,
     stdout,
@@ -33,9 +34,11 @@ function main() {
       }
     },
     () => {
+      stdout.write("\x1b[?25l");
       previous = [];
       paint();
     },
+    { frame: () => previous, mouse: !process.argv.includes("--no-mouse") },
   );
   function quit() {
     if (closed) return;
@@ -47,7 +50,6 @@ function main() {
   process.once("exit", quit);
   process.once("SIGINT", quit);
   process.once("SIGTERM", quit);
-  stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J");
   paint();
 }
 if (require.main === module) main();

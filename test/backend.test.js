@@ -54,6 +54,44 @@ test("PortAudio adapter maps 20ms input and 40ms output to correct device ids", 
   t.is(backend.open("output", cfg).outOptions.deviceId, 0);
   t.is(backend.open("input", cfg).inOptions.highwaterMark, 1920);
   t.is(backend.open("output", cfg).outOptions.highwaterMark, 3840);
+  t.is(backend.open("output", cfg).outOptions.maxQueue, 1);
+});
+test("device clock keeps silence flowing and survives a delayed write without losing speech", (t) => {
+  const Audio = require("../lib/audio");
+  let now = 0,
+    accept;
+  const writes = [];
+  const backend = portAudio({
+    AudioIO: class extends EventEmitter {
+      start() {}
+      quit() {}
+      write(pcm, cb) {
+        writes.push(pcm[0]);
+        accept = cb;
+        return false;
+      }
+    },
+  });
+  const audio = new Audio({
+    backend,
+    preferences: null,
+    clock: { now: () => now },
+  });
+  t.ok(audio.start());
+  for (let i = 1; i <= 5; i++) {
+    audio.receivePCM("a", Buffer.alloc(1920, i), 20);
+    now += 20;
+    if (i !== 2) accept();
+  }
+  t.is(audio.timer, null);
+  now += 20;
+  accept();
+  now += 20;
+  accept();
+  t.is(audio.getStats().queueDrops, 0);
+  audio.stop();
+  accept();
+  t.alike(writes, [0, 1, 2, 3, 4, 5, 0]);
 });
 test("a failed device change reopens previous audio muted without leaving the room", async (t) => {
   const { input, output } = endpoints();

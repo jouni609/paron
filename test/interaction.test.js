@@ -1,0 +1,179 @@
+const { test } = require("brittle");
+const App = require("../tui/app");
+const { render } = require("../tui/view");
+const { editor, cells } = require("../tui/screen");
+const { diff } = require("../tui/terminal");
+
+function create(options = {}) {
+  return new App(
+    { demo: true, ...options },
+    () => {},
+    () => {
+      throw Error("unexpected exit");
+    },
+    () => {},
+  );
+}
+
+test("lobby menu and command search keep typed text and selected field", async (t) => {
+  const a = create();
+  for (const key of ["x", "z", "left", "down"]) a.key(key);
+  t.is(a.lobbyIndex, 0);
+  t.absent(render(a, 80, 24).caret);
+  for (const key of ["escape", "palette", "s", "e", "right"]) a.key(key);
+  t.is(a.query, "settings");
+  a.key("return");
+  t.is(a.mode, "settings");
+  for (const key of ["escape", "y"]) a.key(key);
+  t.is(a.target, "xyz");
+  a.key("return");
+  t.is(a.session.title, "xyz");
+  await a.leave();
+  for (const key of ["down", "down", "return"]) a.key(key);
+  t.is(a.mode, "favorites");
+});
+
+test("lobby filters favorites and joins the selected room without exposing its code", async (t) => {
+  const favorites = ["Book club", "Peli-ilta", "Peliporukka"].map(
+    (name, i) => ({ name, code: String(i).repeat(64) }),
+  );
+  const a = create({ favorites });
+  for (const k of ["f4", "P", "e", "l", "i", "down"]) a.key(k);
+  t.is(a.matchingFavorites.length, 2);
+  t.absent(render(a, 38, 13, 1).join("").includes("222222"));
+  await a.key("return");
+  t.is(a.target, favorites[2].code);
+  await a.leave();
+  for (const k of ["f4", "b", "delete"]) a.key(k);
+  t.alike(a.favorites, favorites.slice(1));
+  a.key("escape");
+  t.is(a.matchingFavorites.length, 2);
+});
+
+test("name completion uses Tab, leaves email addresses and surrounding text intact", async (t) => {
+  const a = create({ target: "Talk" });
+  await a.join();
+  for (const k of [" ", "m", "@", "a"]) a.key(k);
+  t.absent(a.mention);
+  for (const k of ["clear", "!", "left", "@", "down", "tab"]) a.key(k);
+  t.is(a.draft, "@Eeli !");
+  t.is(a.cursor.draft, 6);
+  for (const k of ["clear", "@", "a", "escape"]) a.key(k);
+  t.is(a.mode, "chat");
+  t.absent(a.mention);
+  t.is(a.draft, "@a");
+  await a.leave();
+});
+
+test("the native caret follows edits across wide characters and rows", async (t) => {
+  t.alike(editor("a日b", 2, 3, 2), {
+    rows: ["a日", "b"],
+    x: 0,
+    y: 1,
+    offset: 0,
+  });
+  t.alike(editor("ab日", 2, 3, 2), {
+    rows: ["ab", "日"],
+    x: 0,
+    y: 1,
+    offset: 0,
+  });
+  const a = create({ target: "Room" });
+  await a.join();
+  a.key("return");
+  a.key({ paste: "Moro 世界" });
+  const before = render(a, 80, 24, 1);
+  a.key("wordleft");
+  const after = render(a, 80, 24, 1);
+  t.is(after.caret, "22;11");
+  t.is(diff(before, after), "\x1b[22;11H\x1b[?25h");
+  t.is(diff(after, render(a, 80, 24, 1)), "");
+  a.key("wordright");
+  t.is(render(a, 80, 24, 1).caret, before.caret);
+  a.key("escape");
+  t.ok(diff(before, render(a, 80, 24, 1)).includes("\x1b[?25l"));
+  await a.leave();
+});
+
+test("history stays anchored on new messages, End returns to the latest", async (t) => {
+  const a = create({ target: "room" });
+  await a.join();
+  for (let i = 0; i < 165; i++) a.session.log("Aino", "line " + i);
+  const draw = () => render(a, 84, 24, 1);
+  draw();
+  a.key("pageup");
+  const previous = draw();
+  a.session.log("Peer", "incoming message");
+  const next = draw();
+  t.alike(previous.slice(3, 19), next.slice(3, 19));
+  t.ok(next[2].includes("1 new"));
+  a.key("end");
+  t.ok(draw().join("").includes("incoming message"));
+  t.is(a.unread, 0);
+  await a.leave();
+});
+
+test("device search treats shortcuts as text and rejects empty results", (t) => {
+  const a = create({ demo: false });
+  const devices = ["Speakers", "USB Mic", "USB Headset"].map((name, id) => ({
+    name,
+    id,
+    hostAPIName: "Test",
+    maxInputChannels: id ? 1 : 0,
+    maxOutputChannels: 1,
+  }));
+  a.openDevices({ getDevices: () => devices });
+  for (const k of ["return", "/", "q", "r", "return"]) a.key(k);
+  t.is(a.picker.matches.length, 0);
+  t.ok(render(a, 38, 14, 1).join("").includes("No matching"));
+  for (const k of ["clear", ..."head test", "return"]) a.key(k);
+  t.is(a.picker.selected[0].id, 2);
+  t.is(a.picker.filter, null);
+  a.key("escape");
+});
+
+test("responsive layouts stay within terminal bounds in every color mode", async (t) => {
+  const a = create({ target: "Yövuoro" });
+  await a.join();
+  a.session.log("Ääni", "早 ".repeat(100));
+  a.draft = "ää 漢字 ".repeat(60);
+  for (const mode of [
+    "room",
+    "chat",
+    "commands",
+    "settings",
+    "help",
+    "volume",
+    "invite",
+    "favorites",
+    "stats",
+  ]) {
+    a.mode = mode;
+    a.choice = 0;
+    for (const depth of [1, 4, 8, 24]) {
+      for (const [w, h] of [
+        [38, 13],
+        [50, 16],
+        [75, 20],
+        [96, 25],
+        [160, 46],
+      ]) {
+        const lines = render(a, w, h, depth);
+        if (
+          lines.length !== h ||
+          lines.some((l) => cells(l.replace(/\x1b\[[0-9;]*m/g, "")) >= w)
+        ) {
+          t.fail(mode + " " + w + "x" + h);
+        }
+        if (lines.caret) {
+          const [row, col] = lines.caret.split(";").map(Number);
+          if (row < 1 || row > h || col < 1 || col >= w) {
+            t.fail(mode + " invalid caret");
+          }
+        }
+      }
+    }
+  }
+  t.pass("all modes fit");
+  await a.leave();
+});

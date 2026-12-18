@@ -3,8 +3,18 @@
 const { performance } = require("node:perf_hooks");
 const Audio = require("../lib/audio");
 const devices = require("../lib/audio/devices");
+const Codec = require("../lib/codec");
+const { targets } = require("./mouse");
 
-const { fit, palette, wrap } = require("./view");
+const {
+  fit,
+  palette,
+  wrap,
+  cells,
+  clean,
+  filterText,
+  suffix,
+} = require("./screen");
 
 const labels = ["Microphone", "Playback device"];
 const describe = (d) =>
@@ -48,9 +58,18 @@ class AudioSettings {
       list.find((d) => same(d, this.selected[i])),
     );
     this.index = null;
+    this.filter = null;
     this.message = this.lists.some((list) => !list.length)
       ? "Devices missing. R to refresh or Esc to go back."
       : "";
+  }
+  get matches() {
+    const list = this.lists[this.focus];
+    if (!this.filter) return list;
+    const terms = this.filter.toLowerCase().trim().split(/\s+/);
+    return list.filter((d) =>
+      terms.every((t) => describe(d).toLowerCase().includes(t)),
+    );
   }
   key(k) {
     if (typeof k !== "string") return;
@@ -63,17 +82,47 @@ class AudioSettings {
       return;
     }
     if (this.busy) return;
+    if (this.index !== null) {
+      if (k === "/" && this.filter === null) {
+        this.filter = "";
+        this.index = 0;
+        return this.paint();
+      }
+      if (this.filter !== null) {
+        if (k === "escape") {
+          this.filter = null;
+          this.index = Math.max(
+            0,
+            this.matches.indexOf(this.selected[this.focus]),
+          );
+          return this.paint();
+        }
+        if (
+          k === "backspace" ||
+          k === "clear" ||
+          (Array.from(k).length === 1 && clean(k) === k)
+        ) {
+          this.filter = filterText(this.filter, k);
+          this.index = 0;
+          return this.paint();
+        }
+        if (!this.matches.length) return;
+      }
+    }
     if (k === "q" || k === "Q") {
       return this.quit();
     }
     if (k.toLowerCase() === "t" && this.index === null) return this.save();
+    if (k.toLowerCase() === "b" && this.index === null && !this.options.live) {
+      return this.start(true);
+    }
     if (k.toLowerCase() === "m" && this.index === null && !this.options.live) {
       this.raw = !this.raw;
       this.message = "";
     }
     if (k === "r" || k === "R") this.refresh();
     else if (this.index !== null) {
-      const list = this.lists[this.focus];
+      const list = this.matches;
       if (k === "escape") this.index = null;
       else if (k === "up" || k === "down") {
         this.index =
@@ -82,6 +131,7 @@ class AudioSettings {
       else if (k === "end") this.index = list.length - 1;
       else if (k === "return" || k === " ") {
         this.selected[this.focus] = list[this.index];
+        this.filter = null;
         this.index = null;
         this.focus++;
         this.message = "";
@@ -124,14 +174,14 @@ class AudioSettings {
       if (!this.closed) this.paint();
     }
   }
-  start() {
+  start(compare = false) {
     if (this.closing) {
       this.busy = true;
       this.message = "Closing previous audio stream...";
       this.paint();
       this.closing.then(() => {
         this.busy = false;
-        if (!this.closed) this.start();
+        if (!this.closed) this.start(compare);
       });
       return;
     }
@@ -143,13 +193,16 @@ class AudioSettings {
       this.message ||= "Select both devices before testing.";
       return this.paint();
     }
+    const raw = compare || this.raw;
     const packets = [];
+    const encoded = [];
+    this.progress = "";
     try {
       const audio = (this.audio = new this.Engine({
         inputDeviceId: input.id,
         outputDeviceId: output.id,
         vadThreshold: 0,
-        ...(this.raw ? { rawCapture: true } : {}),
+        ...(raw ? { rawCapture: true } : {}),
         ...(this.options.bitrate ? { bitrate: this.options.bitrate } : {}),
       }));
       const fail = (err) => {
@@ -157,51 +210,58 @@ class AudioSettings {
       };
       audio.on("error", fail);
       audio.on("warn", fail);
-      const capture = (packet) => {
+      const capture = (packet, rms) => {
         if (this.audio !== audio || audio.isMuted) return;
         packets.push(packet);
+        if (compare) {
+          try {
+            encoded.push(audio.codec.encodeChunks(packet, 0)[0].buffer);
+          } catch (error) {
+            return fail(error);
+          }
+        }
+        if (packets.length % 5 === 0) {
+          // 12 cells, 5 dB per cell, from -60 dBFS to full scale.
+          const level = Math.min(
+            12,
+            Math.max(0, Math.round(12 + 4 * Math.log10((rms || 1) / 32768))),
+          );
+          this.progress =
+            "Mic  " +
+            "▰".repeat(level) +
+            "·".repeat(12 - level) +
+            "   " +
+            (packets.length / 50).toFixed(1) +
+            " / 3 s";
+          this.paint();
+        }
         if (packets.length !== 150) return;
         audio.setMute(true);
         clearTimeout(this.timer);
-        this.message = "Playing your sample.";
-        this.paint();
-        let i = 0;
-        let deadline = performance.now() + 300;
-        const replay = () => {
-          if (this.audio !== audio) return;
-          if (this.raw) audio.receivePCM("local", packets[i++]);
-          else audio.receiveOpus("local", packets[i++]);
-          if (i < packets.length) {
-            const now = performance.now();
-            deadline = now - deadline >= 20 ? now + 20 : deadline + 20;
-            this.timer = setTimeout(
-              replay,
-              Math.max(1, Math.ceil(deadline - now)),
-            );
-          } else {
-            this.timer = setTimeout(
-              () => this.finish("Done. T to save or Enter to test again."),
-              500,
-            );
-          }
-        };
-        this.timer = setTimeout(replay, 300);
+        this.replay(audio, packets, raw, compare ? encoded : null);
       };
-      if (this.raw) {
+      if (raw) {
         let pending = Buffer.alloc(0);
         audio.on("pcm", (chunk) => {
           const bytes = pending.length
             ? Buffer.concat([pending, chunk])
             : chunk;
           let offset = 0;
-          while (offset + 1920 <= bytes.length && !audio.isMuted) {
-            capture(Buffer.from(bytes.subarray(offset, offset + 1920)));
+          while (
+            offset + 1920 <= bytes.length &&
+            this.audio === audio &&
+            !audio.isMuted
+          ) {
+            const frame = Buffer.from(bytes.subarray(offset, offset + 1920));
+            capture(frame, Codec.calculateRMS(frame));
             offset += 1920;
           }
           pending = bytes.subarray(offset);
         });
       } else audio.on("opus", capture);
-      this.message = "Speak for three seconds.";
+      this.message = compare
+        ? "Speak for 3 s. PCM then Opus."
+        : "Speak for three seconds.";
       this.paint();
       this.timer = setTimeout(
         () => fail("No microphone data. Check input permissions."),
@@ -212,12 +272,62 @@ class AudioSettings {
       this.finish("Error: " + err.message);
     }
   }
+  replay(audio, packets, raw, next) {
+    let i = 0;
+    let deadline = performance.now() + 300;
+    this.message = raw
+      ? "Playing PCM · original"
+      : "Playing Opus · " + (this.options.bitrate || 48000) / 1000 + " kbps";
+    this.progress = "";
+    this.paint();
+    const request = () => {
+      // Feed the local recording at the same pace as the output device.
+      // Two independent 20 ms timers drift apart on slow machines.
+      audio.once("playback-ready", step);
+    };
+    const step = () => {
+      if (this.audio !== audio) return;
+      if (raw) audio.receivePCM("local", packets[i++]);
+      else audio.receiveOpus("local", packets[i++]);
+      if (i % 10 === 0) {
+        this.progress =
+          "▰".repeat(i / 10) +
+          "·".repeat(15 - i / 10) +
+          "   " +
+          (i / 50).toFixed(1) +
+          " / 3 s";
+        this.paint();
+      }
+      if (i < packets.length) {
+        if (audio.backend?.deviceClock) return request();
+        const now = performance.now();
+        deadline = now - deadline >= 20 ? now + 20 : deadline + 20;
+        this.timer = setTimeout(step, Math.max(1, Math.ceil(deadline - now)));
+      } else {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => {
+          if (this.audio !== audio) return;
+          if (next) this.replay(audio, next, false);
+          else this.finish("Done. T to save or Enter to test again.");
+        }, 500);
+      }
+    };
+    this.timer = setTimeout(() => {
+      if (!audio.backend?.deviceClock) return step();
+      this.timer = setTimeout(
+        () => this.finish("Playback stalled. Check output."),
+        10000,
+      );
+      request();
+    }, 300);
+  }
   finish(message, closing = false) {
     if (closing) this.closed = true;
     clearTimeout(this.timer);
     this.timer = null;
     const audio = this.audio;
     this.audio = null;
+    this.progress = "";
     if (audio) {
       if (typeof audio.close === "function") {
         const pending = Promise.resolve(audio.close())
@@ -234,34 +344,76 @@ class AudioSettings {
     if (!this.closed) this.paint();
   }
   render(cols, rows, depth, theme = "Paron Night") {
-    const w = Math.min(cols - 1, 96);
-    const h = Math.min(rows, 24);
-    const lines = Array(rows).fill("");
+    const w = Math.min(cols - 1, 70);
+    const h = Math.min(rows, 18);
     const color = palette(theme, depth);
-    const row = (i, text, active = false) => {
-      lines[i] =
-        color(active ? 0 : 2) +
-        color(active ? 4 : 0, true) +
-        fit("  " + text, w);
+    const lines = Array(rows).fill(
+      color(2) + color(0, true) + " ".repeat(Math.max(0, cols - 1)),
+    );
+    const margin = " ".repeat(Math.floor((cols - w) / 2));
+    const row = (i, text, active = false, tint = 2) => {
+      lines[i + Math.floor((rows - h) / 2)] =
+        color(active ? 5 : tint) +
+        color(active ? 1 : 0, true) +
+        (margin ? color(0, true) + margin + color(active ? 1 : 0, true) : "") +
+        fit("  " + text, w) +
+        color(0, true) +
+        " ".repeat(cols - 1 - margin.length - w);
     };
     if (w < 37 || h < 14) {
       lines[0] = fit("38 x 14   Q Close", Math.max(0, w));
       return lines;
     }
+    const { click, wheel, links, navigate } = targets(
+      lines,
+      this,
+      margin.length,
+      Math.floor((rows - h) / 2),
+      w,
+    );
+    const bar = (i, text, tint = 3) => {
+      row(i, text, false, tint);
+      links(i, 2, text, {
+        "↑": "up",
+        "↓": "down",
+        "/ Find": "/",
+        "Enter Use": "return",
+        "Enter OK": "return",
+        "Esc Clear": "escape",
+        "Esc ←": "escape",
+        "Esc Back": "escape",
+        "Esc Text only": "escape",
+        "Esc Cancel": "escape",
+        "Q Close": "q",
+        "R Refresh": "r",
+        "B Compare": "b",
+        "M PCM/Opus": "m",
+        "M Mode": "m",
+        "T Save": "t",
+      });
+    };
+    if (!this.audio && !this.busy) wheel(0, h, 0, w, navigate);
     row(
       0,
       this.options.live
-        ? "PARON   /   Audio devices"
+        ? "Audio devices"
         : this.options.setup
-          ? "PARON   /   Audio setup"
-          : "PARON   /   Microphone test",
-      true,
+          ? "Audio setup"
+          : "Audio devices & mic test",
+      false,
+      2,
     );
+    row(1, "─".repeat(w - 4), false, 7);
     if (this.index !== null) {
-      const list = this.lists[this.focus];
+      const list = this.matches;
+      const searching = this.filter !== null;
       row(
         2,
-        labels[this.focus] + "   " + (this.index + 1) + " / " + list.length,
+        labels[this.focus] +
+          "   " +
+          (list.length ? this.index + 1 : 0) +
+          " / " +
+          list.length,
       );
       const count = h - 7;
       const start = Math.max(
@@ -271,27 +423,67 @@ class AudioSettings {
       list.slice(start, start + count).forEach((d, i) => {
         const active = start + i === this.index;
         row(3 + i, (active ? "> " : "  ") + describe(d), active);
+        click(3 + i, 0, w, () => {
+          if (this.index === null || this.matches[start + i] !== d) return;
+          this.index = start + i;
+          return this.key("return");
+        });
       });
-      wrap(list[this.index].name, w - 3)
-        .slice(0, 2)
-        .forEach((v, i) => row(h - 4 + i, v));
-      row(h - 1, "Up/Down   Enter Select   Esc Back");
+      if (!list.length) row(4, "No matching devices", false, 3);
+      if (searching) {
+        const q = suffix(this.filter, w - 6);
+        row(h - 4, "─".repeat(w - 4), false, 7);
+        row(h - 3, "/ " + (q || "Device or audio API"), false, 5);
+        lines.caret =
+          Math.floor((rows - h) / 2) +
+          h -
+          2 +
+          ";" +
+          (margin.length + 5 + cells(q));
+      } else {
+        wrap(list[this.index].name, w - 3)
+          .slice(0, 2)
+          .forEach((v, i) => row(h - 4 + i, v, false, 3));
+      }
+      row(h - 2, "─".repeat(w - 4), false, 7);
+      bar(
+        h - 1,
+        searching
+          ? "↑↓ Select    Enter Use   Esc Clear"
+          : "↑↓ Select  / Find  Enter OK  Esc ←",
+      );
     } else {
       labels.forEach((name, i) => {
+        if (!this.audio) {
+          for (let j = 0; j < 3; j++) {
+            click(2 + i * 3 + j, 0, w, () => {
+              if (this.index !== null || this.audio || this.busy) return;
+              this.focus = i;
+              return this.key("return");
+            });
+          }
+        }
         const active = !this.audio && this.focus === i;
-        row(2 + i * 3, (active ? "> " : "  ") + name, active);
+        row(2 + i * 3, (active ? "> " : "  ") + name, active, 3);
         wrap(describe(this.selected[i]), w - 5)
           .slice(0, 2)
           .forEach((v, j) => row(3 + i * 3 + j, "  " + v));
       });
-      row(
-        8,
-        this.audio
-          ? "[ Esc  Cancel ]"
-          : (this.focus === 2 ? "> " : "  ") +
-              (this.options.live ? "[ Save and switch ]" : "[ Test audio ]"),
-        this.focus === 2,
-      );
+      const action = this.audio
+        ? "[ Esc  Cancel ]"
+        : this.options.live
+          ? "[ Save and switch ]"
+          : "[ Test audio ]";
+      const prefix = this.audio ? "" : this.focus === 2 ? "> " : "  ";
+      row(8, prefix + action, !this.audio && this.focus === 2);
+      if (this.audio) click(8, 2, action.length, "escape");
+      else {
+        click(8, 2, prefix.length + action.length, () => {
+          if (this.index !== null || this.audio || this.busy) return;
+          this.focus = 2;
+          return this.key("return");
+        });
+      }
       wrap(
         this.message ||
           (this.options.live
@@ -305,20 +497,30 @@ class AudioSettings {
         true,
       )
         .slice(0, h - 11)
-        .forEach((v, i) => row(10 + i, v));
+        .forEach((v, i) => row(10 + i, v, false, 3));
+      if (this.audio && this.progress) row(11, this.progress, false, 4);
+      if (!this.options.live && !this.audio && h >= 17) {
+        row(h - 4, "B  Compare one take in PCM and Opus", false, 4);
+        click(h - 4, 2, 35, "b");
+      }
       if (!this.audio) {
-        row(
+        bar(
           h - 2,
           this.options.live
             ? "T Save    Esc Back"
             : this.options.setup
               ? "T Save  M Mode  Esc Text only"
               : "T Save   M PCM/Opus   Esc Back",
+          2,
         );
       }
-      row(
+      bar(
         h - 1,
-        this.audio ? "Esc Cancel   Q Close" : "Up/Down  Enter OK  R Refresh",
+        this.audio
+          ? "Esc Cancel   Q Close"
+          : this.options.live || h >= 17
+            ? "↑↓ Select    Enter OK    R Refresh"
+            : "↑↓ Enter OK   B Compare   R Refresh",
       );
     }
     return lines;

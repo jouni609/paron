@@ -6,12 +6,25 @@ Install the root project dependencies for live calls. The demo can run with
 Node alone. Install Terminal-kit with `npm install --prefix tui` from the root.
 Set `PARON_BUILTIN=1` to explicitly use the Node input adapter.
 
+## Mouse
+
+Mouse input starts enabled in terminals that report mouse events, including Windows Terminal. Press **F6** to return the mouse to the terminal for text selection and copying. Press it again to resume. Use `--no-mouse` to start with capture off. Keyboard controls remain available.
+
+- Click a lobby action, favorite, command, device or name suggestion to select it. Click inside the input field to position the cursor.
+- Click Mic or Sound to toggle it, including while composing. Click another participant to open their local volume control, then click the level bar. The left end mutes, the midpoint is 100% and the right end is 200%.
+- Roll the wheel over chat to scroll up to three lines at a time. Click the history heading to return to the newest messages. Scrolling over a long participant list moves that list independently.
+- Click the arrows in Settings to adjust a value. Click the invite link to copy it. Use the footer actions to send a message, close a panel or leave a room.
+
+## Lobby
+
+Type a room name or paste a link into the bottom prompt and press Enter. Press Tab to edit your name. Up and Down select a menu action, Enter runs it and Esc returns to the prompt. Your text survives menu navigation. Ctrl+K opens command search from either field. An initial slash also opens it from the room prompt. Type two slashes to start a room name with a literal slash.
+
 ## Profile, favorites and invites
 
 A successful live join saves the display name for next time. The local
 profile ID in Settings stays on this machine. Peers still see a fresh
 session ID. Press F or use /favorite to save or remove the current room.
-F4 in the lobby opens up to 32 favorites. Select with Up/Down, Enter to
+F4 in the lobby opens up to 32 favorites. Type to filter by name. Esc clears the filter first. Select with Up/Down, Enter to
 join or Delete to remove. A star in the title marks a saved room.
 Only explicitly saved rooms are retained. The local preferences file
 contains their full invite codes in plain text. Keep it private.
@@ -50,23 +63,27 @@ cmake --build out/keys
 
 | Key         | Action                                                               |
 | ----------- | -------------------------------------------------------------------- |
-| Enter       | Compose, then send                                                   |
+| Enter       | Compose, then send. Space also opens chat                            |
 | Esc         | Hold a draft, close a panel or leave the room for the lobby          |
 | M           | Toggle local microphone                                              |
 | D           | Silence incoming sound while keeping the microphone state            |
 | I           | Reveal the invite for manual copying                                 |
 | S           | Select theme or voice threshold with Up/Down, adjust with Left/Right |
 | Up / Down   | Scroll participants                                                  |
-| PgUp / PgDn | Scroll messages                                                      |
+| PgUp / PgDn | Scroll messages. End jumps to the latest                             |
 | P           | Cycle between two speakers and silence in the demo                   |
 | ?           | Show keys                                                            |
 | Q           | Leave and exit                                                       |
 | Ctrl+C      | Exit from any view                                                   |
 
-Press `/` in the room or in an empty composer to filter commands. Try
+Press `/` in the room or in an empty composer to filter commands by name or description. Typing `mic` finds the microphone toggle. Try
 `/mu`, Tab and Enter. Up and Down change the selection. Ctrl+K opens the
 same menu while writing and restores the cursor after the action. Use
 `//` to begin a message with a literal slash.
+
+Type @ in a draft to find a participant, then use Up/Down and Tab to insert their name as plain text. Esc dismisses suggestions. The composer wraps up to four visible lines. Ctrl+Left and Ctrl+Right move by word where supported.
+
+When you scroll up, incoming messages leave your reading position in place while the history header counts new messages. Press End to catch up.
 
 Esc holds a draft. Enter resumes it. In the composer, Up recalls the previous
 message and Down returns to newer messages and the original draft. The last
@@ -102,12 +119,14 @@ indicates recent audio packets, including silence in continuous mode.
 - **main.js** owns flags, preferences, alternate screen and cleanup. It combines
   events in the same event-loop turn into one paint. There is no frame timer.
 - **terminal.js** translates Terminal-kit or Node key events into common actions.
+  **mouse.js** associates clicks and wheel events with visible cells in the last displayed frame.
   The ANSI writer compares complete rows and emits changed rows in one write.
 - **app.js** routes input by view. Chat consumes printable shortcuts as text.
 - **session.js** adapts the existing room and audio events. Live sessions load
   those modules on demand. A speaker stays highlighted until 550 ms after
   the last packet. The demo uses manual changes and no background timers.
-- **view.js** maps semantic colors to RGB, 256 colors or plain text.
+- **view.js** renders the lobby, prompts and panels. **room-view.js** handles chat and speakers.
+  **screen.js** handles cell widths, cursor placement and RGB, 256-color, 16-color or plain output.
   Use `--truecolor` for terminals with incomplete detection. `NO_COLOR` wins.
   The minimum is 38 columns by 13 rows. At 75 columns the people and chat
   lists sit side by side. The session keeps 160 entries and the view caches
@@ -123,11 +142,12 @@ join by invite, then unmute one microphone at a time and verify D and M
 independently. Test simultaneous speech before relying on group calls.
 
 The live path uses the [shared audio mixer](../docs/audio.md).
-In the lobby press **F3**, then **A** to select devices and test playback.
+In the lobby press **F5** or **F3** then **A** to select devices and test playback.
+Inside a device list, press **/** to search by name or host API, Enter to select a result or Esc to clear the filter.
 Press **M** for raw PCM or Opus, **Enter** on Test audio to record three seconds,
-and **T** to save. The standalone `npm run audio:mic` uses the same panel.
+and **T** to save. Press **B** to record once and hear PCM followed by Opus. The level meter shows microphone activity while recording. The standalone `npm run audio:mic` uses the same panel.
 
-In a live audio room use **/audio** or **S** then **A**. Select the input and
+In a live audio room use **F5**, **/audio** or **S** then **A**. Select the input and
 output and apply with **T**. The room stays connected. The two streams
 restart muted and Paron attempts to restore the previous pair on failure.
 Press **M** in the room to unmute. The local recording test is limited to
@@ -154,8 +174,7 @@ Use **/stats** in an active audio room to see the device backend and mixer
 implementation. The queue numbers show the longest current per-peer PCM
 queue and the largest one observed since audio startup, in milliseconds.
 They exclude device and network delay. Queue drops count stale or displaced
-frames. Output skips count frames discarded during backpressure or reported
-playback ring overflow. The panel updates on UI events and resets when audio
+frames. Output skips count reported playback ring overflows. PortAudio does not expose hardware underrun counts here. The panel updates on UI events and resets when audio
 restarts. It does not poll the device or measure end-to-end latency.
 The TUI is currently a Node entry point. Bare standalone builds
 still target the original CLI.

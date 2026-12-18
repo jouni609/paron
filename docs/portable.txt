@@ -1,9 +1,13 @@
-Paron 0.1.0-alpha.2 | Windows x64
+Paron 0.1.0-alpha.5 | Windows x64
 Open paron.exe directly. If using the optional ZIP, extract the whole folder first.
 Choose a name, select each device with Enter and arrows. Use headphones.
 Enter on Test audio records three seconds locally. T saves. Esc skips audio.
-F3 then A changes devices in the lobby. F2 starts a random room.
+B compares the same recording in PCM and Opus.
+Click a menu item or action. Scroll chat with the mouse wheel.
+F6 toggles mouse capture. Use --no-mouse to start with it off.
+Use the arrows or Ctrl+K in the lobby. Tab edits your name.
+F5 opens audio devices. Use / inside a device list to search. F2 starts a random room.
 I then C copies the invite. Your friend pastes it in the lobby and presses Enter.
-M unmutes. Enter chats. / opens commands. Esc leaves. Ctrl+C quits.
+M unmutes. Enter chats. Type @ and use Tab to insert a name. / opens commands. Esc leaves. Ctrl+C quits.
 For text only, run paron.exe --no-audio. Keep invites private.
 Unsigned alpha. See https://github.com/jouni609/paron for limitations.

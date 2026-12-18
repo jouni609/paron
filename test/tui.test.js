@@ -57,6 +57,29 @@ test("themes, terminal sizes and idle diff", async (t) => {
   t.is(a.session.history.length, 160);
   t.ok(render(a, 38, 13, 1).join("").includes("line 199"));
 });
+test("command descriptions are searchable and the lobby offers a direct audio shortcut", async (t) => {
+  const app = demo();
+  await app.join();
+  for (const k of ["/", "m", "i", "c"]) app.key(k);
+  t.is(app.commands[0][0], "mute");
+  app.key("return");
+  t.is(app.session.mic, "Muted");
+  await app.leave();
+  app.options.demo = false;
+  let opens = 0;
+  app.openDevices = () => {
+    opens++;
+  };
+  t.ok(render(app, 38, 13, 1).join("").includes("F5"));
+  app.key("f5");
+  for (const key of ["f3", "up", "return"]) app.key(key);
+  t.is(opens, 2);
+  app.key("escape");
+  app.options.textOnly = true;
+  app.key("f5");
+  t.is(opens, 2);
+  t.absent(render(app, 38, 13, 1).join("").includes("F5"));
+});
 test("TUI text sessions exchange chat on local DHT", async (t) => {
   const net = await createTestnet(3);
   const a = new Session(false),

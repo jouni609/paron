@@ -17,6 +17,7 @@ const { values } = parseArgs({
     name: { type: "string", short: "n" },
     join: { type: "string", short: "j" },
     "no-audio": { type: "boolean" },
+    "no-mouse": { type: "boolean" },
     theme: { type: "string" },
   },
 });
@@ -89,6 +90,7 @@ async function quit() {
 const app = new App(
   {
     demo: !!values.demo,
+    mouse: !values["no-mouse"],
     textOnly: values["no-audio"],
     skipAudio: settings.skipAudio === true,
     setup:
@@ -119,6 +121,7 @@ if (!input.isTTY || !output.isTTY) {
   process.once("SIGINT", quit);
   process.once("SIGTERM", quit);
   process.once("uncaughtExceptionMonitor", restore);
+  output.write("\x1b[?1049h\x1b[?25l\x1b[2J");
   detach = listen(
     input,
     output,
@@ -140,11 +143,18 @@ if (!input.isTTY || !output.isTTY) {
     },
     () => {
       before = [];
-      output.write("\x1b[2J");
+      output.write("\x1b[?25l\x1b[2J");
       paint();
     },
+    {
+      frame: () => before,
+      mouse: app.options.mouse,
+      mouseChanged(enabled) {
+        app.options.mouse = enabled;
+        paint();
+      },
+    },
   );
-  output.write("\x1b[?1049h\x1b[?25l\x1b[2J");
   if (app.target) app.join();
   paint();
 }

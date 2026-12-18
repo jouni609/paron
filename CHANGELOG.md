@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.0-alpha.5 · Windows preview
+
+- Add mouse clicks for menus, device selection, speaker levels, text fields and chat controls. Scroll chat, people and lists with the wheel.
+- Toggle mouse capture with F6 or start with it off using `--no-mouse`.
+
+## 0.1.0-alpha.4 · Windows preview
+
+- Center the lobby around a room prompt and keyboard menu. Use Ctrl+K in the lobby or room to search commands.
+- Add native cursor positioning, wrapped drafts, word navigation and @ name completion. Keep chat history anchored while reading and show new message counts.
+- Filter saved rooms by name and search devices by name or audio API. Improve layouts for narrow windows and 16-color terminals.
+
+## 0.1.0-alpha.3 · Windows preview
+
+- Pace playback from the PortAudio queue, feed silence between voices and keep queued audio through short stalls. Count batched audio toward the adaptive start target.
+- Isolate PCM buffers for concurrent Opus streams. Keep the existing wire format and bitrate defaults.
+- Refresh the lobby, chat, speaker list and command search. Open devices with F5. Compare a single take in PCM and Opus with B.
+
 ## 0.1.0-alpha.2 · Windows preview
 
 - Launch directly from a single Windows executable with first-run extraction.

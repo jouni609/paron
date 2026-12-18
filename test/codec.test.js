@@ -3,6 +3,25 @@
 const { test } = require("brittle");
 const OpusCodec = require("../lib/codec.js");
 
+test("eight independent streams preserve PCM and packet storage across codec calls", (t) => {
+  const streams = Array.from({ length: 8 }, () => new OpusCodec());
+  const decoders = streams.map(() => OpusCodec.createDecoder());
+  try {
+    const pcm = Buffer.alloc(1920, 57);
+    for (let i = 0; i < 5; i++) {
+      const packets = streams.map((c) => c.encodeChunks(pcm)[0].buffer);
+      t.ok(packets.every((p) => p.equals(packets[0])));
+      const frames = decoders.map((d, i) => d.decode(packets[i]));
+      t.ok(frames.every((f) => f.length === 1920 && f.equals(frames[0])));
+    }
+    t.is(decoders[0].decode(Buffer.alloc(1276)), null);
+    t.is(decoders[0].decode(Buffer.alloc(0)), null);
+  } finally {
+    streams.forEach((c) => c.destroy());
+    decoders.forEach((d) => d.destroy());
+  }
+});
+
 test("OpusCodec encodes and decodes 48kHz audio frames", (t) => {
   const codec = new OpusCodec({ sampleRate: 48000, channels: 1 });
   const decoder = OpusCodec.createDecoder({ sampleRate: 48000, channels: 1 });

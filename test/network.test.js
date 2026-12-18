@@ -83,6 +83,47 @@ test("separate peer start delays do not stall other voices or strand a short utt
   m.push("x", Buffer.alloc(2), 10, 20);
   t.ok(m.read(30));
 });
+test("ordered bursts count toward the start target without extra silence or frame loss", (t) => {
+  // Every fifteenth packet stalls the stream, then all due frames arrive together.
+  for (const [stall, expected] of [
+    [0, 0],
+    [30, 1],
+    [95, 4],
+  ]) {
+    const m = new Mixer(2);
+    const link = new Link(0);
+    let sent = 0,
+      played = 0,
+      gaps = 0,
+      last = 0;
+    for (let tick = 0; tick < 520; tick++) {
+      const now = tick * 20;
+      while (sent < 500) {
+        const arrival = Math.max(
+          last,
+          sent * 20 + (sent % 15 === 7 ? stall : 0),
+        );
+        if (arrival > now) break;
+        last = arrival;
+        const frame = Buffer.alloc(2);
+        frame.writeUInt16LE(sent);
+        const data = link.receive(envelope(frame, sent, sent * 20), arrival);
+        m.push("voice", data, arrival, link.target);
+        sent++;
+      }
+      const frame = m.read(now);
+      if (frame) {
+        if (frame.readUInt16LE() !== played) {
+          t.fail("frame skipped or reordered");
+        }
+        played++;
+      } else if (played && sent < 500) gaps++;
+    }
+    t.is(played, 500);
+    t.is(m.dropped, 0);
+    t.is(gaps, expected);
+  }
+});
 test("slow transport skips audio without delaying healthy peers", (t) => {
   const room = new Room();
   const sent = [];
