@@ -1,6 +1,6 @@
 {
   "name": "paron",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.7",
   "description": "P2P VOIP",
   "private": true,
   "bin": "bin.mjs",
@@ -24,6 +24,11 @@
     "make:win32-x64": "bare-build --name paron --standalone --host win32-x64 --out ./out/win32-x64 bin.mjs",
     "build:win": "node scripts/windows.js",
     "release:win": "node scripts/windows.js --release",
+    "pear:init": "node scripts/pear.js init",
+    "pear:build": "node scripts/pear.js build",
+    "pear:check": "node scripts/pear.js check",
+    "pear:publish": "node scripts/pear.js publish",
+    "pear:seed": "node scripts/pear.js seed",
     "test:stress": "node scripts/stress.js",
     "smoke:win": "node scripts/smoke.js"
   },

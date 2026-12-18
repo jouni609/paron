@@ -168,3 +168,11 @@ test("live stats can be opened from chat without losing the draft", async (t) =>
   t.is(app.draft, "a");
   await s.close();
 });
+
+test("flushing playback also discards a half-written frame", (t) => {
+  const mixer = new Mixer(4);
+  mixer.push("a", Buffer.from([1, 2, 3, 4]), 0);
+  t.alike(mixer.readBlock(0, 2), Buffer.from([1, 2]));
+  mixer.flush();
+  t.is(mixer.readBlock(10, 2), null);
+});

@@ -3,6 +3,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { parseArgs } = require("node:util");
 const { listen, diff } = require("./terminal");
+const { highlight } = require("./screen");
 const { render } = require("./view");
 const App = require("./app");
 const { randomUUID } = require("node:crypto");
@@ -47,7 +48,11 @@ function save(data) {
     return false;
   }
 }
-let before = [],
+let frame = [],
+  pointer = null,
+  dirty = true,
+  before = [],
+  blocked = false,
   pending = false,
   done = false,
   detach;
@@ -58,15 +63,28 @@ const depth =
       ? 24
       : output.getColorDepth?.() || 1;
 function paint() {
-  if (done || pending) return;
+  dirty = true;
+  schedule();
+}
+function schedule() {
+  if (done || pending || blocked) return;
   pending = true;
   setImmediate(() => {
     pending = false;
     if (done) return;
-    const lines = render(app, output.columns, output.rows, depth);
+    if (dirty) frame = render(app, output.columns, output.rows, depth);
+    dirty = false;
+    const lines = highlight(frame, pointer, app.theme, depth);
     const change = diff(before, lines);
     before = lines;
-    if (change) output.write(change);
+    // A slow terminal only needs the latest pending frame after draining.
+    if (change && !output.write(change)) {
+      blocked = true;
+      output.once("drain", () => {
+        blocked = false;
+        schedule();
+      });
+    }
   });
 }
 function restore() {
@@ -126,6 +144,10 @@ if (!input.isTTY || !output.isTTY) {
     input,
     output,
     (k) => {
+      if (pointer) {
+        pointer = null;
+        schedule();
+      }
       if (output.columns < 38 || output.rows < (app.picker ? 14 : 13)) {
         if (
           app.mode === "room" &&
@@ -142,14 +164,25 @@ if (!input.isTTY || !output.isTTY) {
       app.key(k);
     },
     () => {
+      // Invalidate all rows without flashing an empty alternate screen.
+      frame = [];
+      const caret = before.caret;
       before = [];
-      output.write("\x1b[?25l\x1b[2J");
+      before.caret = caret;
+      pointer = null;
       paint();
     },
     {
-      frame: () => before,
+      frame: () => frame,
+      hover(point) {
+        const a = pointer && frame.hover?.(pointer);
+        const b = point && frame.hover?.(point);
+        pointer = point;
+        if (a?.x !== b?.x || a?.y !== b?.y || a?.w !== b?.w) schedule();
+      },
       mouse: app.options.mouse,
       mouseChanged(enabled) {
+        pointer = null;
         app.options.mouse = enabled;
         paint();
       },

@@ -41,7 +41,7 @@ test("saved routes follow device names and reject ambiguous or missing matches",
   fs.unlinkSync(file);
   fs.rmdirSync(dir);
 });
-test("PortAudio adapter maps 20ms input and 40ms output to correct device ids", (t) => {
+test("PortAudio adapter maps 10ms blocks and 20ms stream watermarks to correct device ids", (t) => {
   const backend = portAudio({
     AudioIO: class {
       constructor(opts) {
@@ -53,7 +53,9 @@ test("PortAudio adapter maps 20ms input and 40ms output to correct device ids", 
   const cfg = { deviceId: 0, frameBytes: 1920, channels: 1, sampleRate: 48000 };
   t.is(backend.open("output", cfg).outOptions.deviceId, 0);
   t.is(backend.open("input", cfg).inOptions.highwaterMark, 1920);
-  t.is(backend.open("output", cfg).outOptions.highwaterMark, 3840);
+  t.is(backend.open("output", cfg).outOptions.highwaterMark, 1920);
+  t.is(backend.open("output", cfg).outOptions.framesPerBuffer, 480);
+  t.is(backend.open("input", cfg).inOptions.framesPerBuffer, 480);
   t.is(backend.open("output", cfg).outOptions.maxQueue, 1);
 });
 test("device clock keeps silence flowing and survives a delayed write without losing speech", (t) => {
@@ -66,6 +68,7 @@ test("device clock keeps silence flowing and survives a delayed write without lo
       start() {}
       quit() {}
       write(pcm, cb) {
+        t.is(pcm.length, 960);
         writes.push(pcm[0]);
         accept = cb;
         return false;
@@ -79,19 +82,23 @@ test("device clock keeps silence flowing and survives a delayed write without lo
   });
   t.ok(audio.start());
   for (let i = 1; i <= 5; i++) {
-    audio.receivePCM("a", Buffer.alloc(1920, i), 20);
-    now += 20;
+    const pcm = Buffer.alloc(1920, i);
+    pcm.fill(10 + i, 960);
+    audio.receivePCM("a", pcm, 20);
+    now += 10;
+    if (i !== 2) accept();
+    now += 10;
     if (i !== 2) accept();
   }
   t.is(audio.timer, null);
-  now += 20;
-  accept();
-  now += 20;
-  accept();
+  for (let i = 0; i < 4; i++) {
+    now += 10;
+    accept();
+  }
   t.is(audio.getStats().queueDrops, 0);
   audio.stop();
   accept();
-  t.alike(writes, [0, 1, 2, 3, 4, 5, 0]);
+  t.alike(writes, [0, 0, 1, 11, 2, 12, 3, 13, 4, 14, 5, 15, 0]);
 });
 test("a failed device change reopens previous audio muted without leaving the room", async (t) => {
   const { input, output } = endpoints();
@@ -200,4 +207,91 @@ test("changing devices preserves the room, mutes capture and restores local volu
   t.ok(session.audio.isMuted);
   t.is(session.audio.mixer.inputs.get("other").gain, 0.7);
   await session.close();
+});
+
+test("synchronous write callbacks never nest device writes", (t) => {
+  const Audio = require("../lib/audio");
+  let writes = 0,
+    depth = 0,
+    deepest = 0,
+    accept;
+  const backend = portAudio({
+    AudioIO: class extends EventEmitter {
+      start() {}
+      quit() {}
+      write(_pcm, cb) {
+        deepest = Math.max(deepest, ++depth);
+        // Complete inline, then leave one write pending to end the run.
+        if (++writes % 20000) cb();
+        else accept = cb;
+        depth--;
+      }
+    },
+  });
+  const audio = new Audio({ backend, preferences: null });
+  const errors = [];
+  audio.on("error", (err) => errors.push(err));
+  t.ok(audio.start());
+  t.is(writes, 20000);
+  accept();
+  t.is(writes, 40000, "an asynchronous callback resumes the loop");
+  t.is(deepest, 1);
+  t.alike(errors, []);
+  audio.stop();
+  accept();
+  t.is(writes, 40000);
+});
+
+test("a failed write is reported once and ends playback", async (t) => {
+  const { Writable } = require("stream");
+  const Audio = require("../lib/audio");
+  const failure = new Error("device lost");
+  let writes = 0;
+  // Use a real Writable, as naudiodon does. It also emits the error itself.
+  const backend = portAudio({
+    AudioIO: class {
+      constructor({ outOptions }) {
+        const stream = outOptions
+          ? new Writable({
+              write(_pcm, _encoding, cb) {
+                writes++;
+                setImmediate(cb, writes === 3 ? failure : null);
+              },
+            })
+          : new EventEmitter();
+        return Object.assign(stream, { start() {}, quit() {} });
+      }
+    },
+  });
+  const audio = new Audio({ backend, preferences: null });
+  const errors = [];
+  audio.on("error", (err) => errors.push(err.message));
+  t.ok(audio.start());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  t.alike(errors, ["Speaker playback error: device lost"]);
+  t.is(writes, 3);
+  audio.stop();
+});
+
+test("a write callback error alone is enough to report failed playback", (t) => {
+  const Audio = require("../lib/audio");
+  let accept;
+  const backend = portAudio({
+    AudioIO: class extends EventEmitter {
+      start() {}
+      quit() {}
+      write(_pcm, cb) {
+        accept = cb;
+      }
+    },
+  });
+  const audio = new Audio({ backend, preferences: null });
+  const errors = [];
+  audio.on("error", (err) => errors.push(err.message));
+  t.ok(audio.start());
+  accept(new Error("device lost"));
+  t.alike(errors, ["Speaker playback error: device lost"]);
+  audio.stop();
+  accept(new Error("late"));
+  t.is(errors.length, 1);
 });

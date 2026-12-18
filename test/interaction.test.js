@@ -141,6 +141,7 @@ test("responsive layouts stay within terminal bounds in every color mode", async
     "room",
     "chat",
     "commands",
+    "find",
     "settings",
     "help",
     "volume",
@@ -175,5 +176,130 @@ test("responsive layouts stay within terminal bounds in every color mode", async
     }
   }
   t.pass("all modes fit");
+  await a.leave();
+});
+
+test("find navigates messages, tracks the selected result and restores the draft", async (t) => {
+  const a = create({ target: "Pelit" });
+  await a.join();
+  const draw = () => render(a, 88, 23, 1).join("\n");
+  for (let i = 0; i < 35; i++) {
+    a.session.log(
+      "Aino",
+      i === 3 ? "ALKU ääni" : i === 23 ? "LOPPU ääni" : "rivi " + i,
+    );
+  }
+  a.key("return");
+  a.key({ paste: "Moro!" });
+  a.key("left");
+  draw();
+  a.key("pageup");
+  draw();
+  const scroll = a.scroll;
+  a.key("find");
+  a.key({ paste: "ÄÄNI" });
+  t.ok(draw().includes("LOPPU ääni"));
+  a.key("up");
+  t.ok(draw().includes("ALKU ääni"));
+  a.session.log("Eeli", "Uusi ääni");
+  t.ok(draw().includes("ALKU ääni"));
+  t.ok(draw().includes("3 / 3"));
+  a.key("escape");
+  t.is(a.mode, "chat");
+  t.is(a.scroll, scroll + 3);
+  t.is(a.cursor.draft, 4);
+  t.is(a.draft, "Moro!");
+  for (const k of ["palette", ..."find", "return", ..."alku", "return"]) {
+    a.key(k);
+  }
+  t.ok(draw().includes("ALKU ääni"));
+  t.is(a.mode, "chat");
+  a.key("!");
+  t.is(a.draft, "Moro!!");
+  a.key("find");
+  a.key({ paste: "nothing here" });
+  t.ok(draw().includes("No matches"));
+  a.key("return");
+  t.is(a.mode, "find");
+  await a.leave();
+});
+
+test("finding a wrapped phrase brings its row into view on a narrow terminal", async (t) => {
+  const a = create({ target: "Tall" });
+  await a.join();
+  a.session.log(
+    "Aino",
+    "words ".repeat(80) + "very long phrase " + "end ".repeat(70),
+  );
+  a.key("find");
+  a.key({ paste: "very long phrase" });
+  const frame = render(a, 38, 13, 1).join("\n");
+  t.ok(frame.includes("very"));
+  t.ok(frame.includes("▌"));
+  await a.leave();
+});
+
+test("keep typing is optional, stays local to the room and protects shortcut letters", async (t) => {
+  const a = create({ target: "Room" });
+  await a.join();
+  for (const k of ["/", ..."chat", "return", "h", "i", "return"]) a.key(k);
+  t.ok(a.keepTyping);
+  t.is(a.mode, "chat");
+  for (const k of ["q", "m", "d", "return"]) a.key(k);
+  t.is(a.session.history.at(-1).text, "qmd");
+  t.is(a.session.mic, "On");
+  a.key("typing");
+  a.key("y");
+  a.key("return");
+  t.is(a.mode, "room");
+  a.key("typing");
+  await a.leave();
+  t.absent(a.keepTyping);
+});
+test("long invites and abbreviated command searches keep the layout stable", (t) => {
+  const a = create();
+  const draw = () => render(a, 76, 26, 1);
+  const y = draw().findIndex((l) => l.includes("Settings"));
+  a.key({ paste: "a".repeat(98) });
+  t.ok(draw()[y].includes("Settings"));
+  t.ok(draw().some((l) => l.includes("a".repeat(55))));
+  a.key("palette");
+  const start = draw().caret;
+  a.key({ paste: "/stng" });
+  t.is(a.commands[0][0], "settings");
+  t.is(draw().caret.split(";")[0], start.split(";")[0]);
+  a.key("clear");
+  a.key("end");
+  t.is(a.choice, a.commands.length - 1);
+  a.key("pageup");
+  t.is(a.choice, 0);
+  a.key("escape");
+  t.is(a.target, "a".repeat(98));
+});
+
+test("name completion lists people sharing a name once", async (t) => {
+  const a = create({ target: "Talk" });
+  await a.join();
+  a.session.people.push(
+    { name: "Eeli", peerId: 20 },
+    { name: "Eeli", peerId: 21 },
+  );
+  for (const k of ["return", "@", "e"]) a.key(k);
+  t.alike(a.mention.names, ["Eeli"]);
+  await a.leave();
+});
+
+test("narrow history shows a new message count only when there is one", async (t) => {
+  const a = create({ target: "Talk" });
+  await a.join();
+  for (let i = 0; i < 40; i++) a.session.log("Aino", "line " + i);
+  const draw = () => render(a, 38, 13, 1).join("\n");
+  draw();
+  a.key("pageup");
+  t.ok(a.scroll);
+  t.ok(draw().includes("↑ History  End ↓"));
+  t.absent(draw().includes("0 new"));
+  a.session.log("Peer", "incoming");
+  t.ok(draw().includes("↑ 1 new  End ↓"));
   await a.leave();
 });

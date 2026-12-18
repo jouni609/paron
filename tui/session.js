@@ -22,9 +22,10 @@ class Session extends EventEmitter {
   changed() {
     if (!this.closed) this.emit("change");
   }
-  log(name, text) {
+  log(name, text, mine = false) {
     const time = new Date().toTimeString().slice(0, 5);
     this.history.push({
+      mine,
       name: String(name || "").slice(0, 64),
       text: String(text ?? "").slice(0, 2048),
       time,
@@ -276,7 +277,7 @@ class Session extends EventEmitter {
   send(text) {
     if (!this.canSend) return false;
     this.room?.broadcastChat(text);
-    this.log(this.name, text);
+    this.log(this.name, text, true);
     return true;
   }
   async close() {

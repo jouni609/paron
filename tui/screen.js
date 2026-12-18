@@ -1,6 +1,6 @@
 const { targets } = require("./mouse");
 const themes = {
-  "Paron Night": "101113 22252a f3f4f6 9b9fa7 74d9b2 9ccaff ff8d91 454950",
+  "Paron Night": "101113 242528 f3f2ed a6a7ab 77d9ae f5b56d ff8983 505155",
   "Catppuccin Mocha": "1e1e2e 313244 cdd6f4 a6adc8 a6e3a1 cba6f7 f38ba8 585b70",
   "Tokyo Night": "1a1b26 24283b c0caf5 9aa5ce 9ece6a 7aa2f7 f7768e 414868",
 };
@@ -14,9 +14,11 @@ function palette(theme, depth) {
   if (bucket === 1) {
     fn = () => "";
   } else if (bucket === 4) {
-    const colors = [30, 90, 97, 37, 92, 96, 91, 90, 97, 37, 37];
+    const colors = [30, 90, 97, 37, 92, 93, 91, 90, 97, 37, 37, 90];
     fn = (index, bg = false) =>
-      "\x1b[" + (bg ? (index === 1 ? 100 : 40) : colors[index]) + "m";
+      "\x1b[" +
+      (bg ? (index === 1 || index === 11 ? 100 : 40) : colors[index]) +
+      "m";
   } else {
     const colors = themes[theme]
       .split(" ")
@@ -28,6 +30,10 @@ function palette(theme, depth) {
         ),
       );
     }
+    // A restrained tint of the current theme's accent for pointer feedback.
+    colors.push(
+      colors[1].map((c, i) => Math.round(c * 0.83 + colors[5][i] * 0.17)),
+    );
     const codes = colors.map((rgb) => {
       if (bucket === 24) return "2;" + rgb.join(";");
       if (Math.max(...rgb) - Math.min(...rgb) < 18) {
@@ -210,7 +216,17 @@ function screen(
 // Wrap the actual editable text. Keep the caret on screen when moving
 // through a long message, including at a full row or wide character.
 function editor(text, position, n, maxRows) {
-  const before = Array.from(text).slice(0, position).join("");
+  const chars = Array.from(text);
+  // A single-line prompt slides with the caret instead of jumping to a
+  // mostly empty next row when an invite or search term fills the field.
+  if (maxRows === 1) {
+    let offset = 0;
+    let x = cells(chars.slice(0, position).join(""));
+    while (x >= n && offset < position) x -= width(chars[offset++]);
+    const line = wrap(chars.slice(offset).join(""), n)[0];
+    return { rows: [line], x, y: 0, offset };
+  }
+  const before = chars.slice(0, position).join("");
   const chunks = wrap(text, n);
   const prefix = wrap(before, n);
   let y = prefix.length - 1,
@@ -243,7 +259,44 @@ function cursorAt(input, row, col) {
   }
   return offset;
 }
+// Repaint only the hovered cells. Keep the text, original foreground
+// colors and the terminal cursor independent of pointer movement.
+function highlight(frame, point, theme, depth) {
+  const box = point && frame.hover?.(point);
+  if (!box || depth < 4) return frame;
+  const { x, y, w } = box;
+  const out = frame.slice();
+  out.caret = frame.caret;
+  const tint = palette(theme, depth)(11, true);
+  let col = 0,
+    bg = "",
+    active = false,
+    row = "";
+  for (const token of frame[y].split(/(\x1b\[[0-9;]*m)/)) {
+    if (token.startsWith("\x1b")) {
+      if (/^\x1b\[(?:48;|40m|100m)/.test(token)) {
+        bg = token;
+        if (active) continue;
+      }
+      row += token;
+      continue;
+    }
+    for (const c of token) {
+      const on = col >= x && col < x + w;
+      if (on !== active) {
+        row += on ? tint : bg;
+        active = on;
+      }
+      row += c;
+      col += width(c);
+    }
+  }
+  out[y] = row;
+  return out;
+}
+
 module.exports = {
+  highlight,
   cursorAt,
   screen,
   editor,

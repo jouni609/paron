@@ -73,3 +73,94 @@ test("OpusCodec calculateRMS returns correct energy level", (t) => {
   oddLen.writeInt16LE(1000, 2);
   t.is(Math.round(OpusCodec.calculateRMS(oddLen)), 1000, "Odd length safe");
 });
+
+test("partial and oversized capture chunks produce identical Opus without retaining the source", (t) => {
+  const raw = Buffer.alloc(1920 * 48);
+  for (let i = 0; i < raw.length; i++) raw[i] = i % 251;
+  const a = new OpusCodec();
+  const b = new OpusCodec();
+  try {
+    const expected = a.encodeChunks(raw);
+    const packets = [];
+    let offset = 0;
+    for (const size of [1, 9, 1910, 1920, 960, 1920, 67001, raw.length]) {
+      const chunk = Buffer.from(raw.subarray(offset, offset + size));
+      packets.push(...b.encodeChunks(chunk));
+      chunk.fill(0);
+      offset += size;
+    }
+    t.alike(packets, expected);
+    t.is(b._pcmBuffer.length, b.frameBytes);
+  } finally {
+    a.destroy();
+    b.destroy();
+  }
+});
+
+// Load the adapter with its own WASM module and expose that module's heap.
+function isolated() {
+  const wasmPath =
+    require.resolve("opusscript/build/opusscript_native_wasm.js");
+  const opusPath = require.resolve("../lib/opus.js");
+  const create = require(wasmPath);
+  const previous = require.cache[opusPath];
+  const result = {};
+  require.cache[wasmPath].exports = () => (result.wasm = create());
+  delete require.cache[opusPath];
+  try {
+    result.Opus = require(opusPath);
+  } finally {
+    // The adapter holds its own reference to the wrapped factory.
+    require.cache[wasmPath].exports = create;
+    if (previous) require.cache[opusPath] = previous;
+    else delete require.cache[opusPath];
+  }
+  return result;
+}
+
+test("existing Opus streams keep their state and output when the WASM heap grows", (t) => {
+  const grown = isolated();
+  const steady = isolated();
+  const streams = [grown, steady].map(({ Opus }) => ({
+    encoder: new Opus(48000, 1),
+    decoder: new Opus(48000, 1),
+  }));
+  const step = (frame) => {
+    const pcm = Buffer.alloc(1920);
+    for (let i = 0; i < 960; i++) {
+      pcm.writeInt16LE(
+        Math.round(Math.sin((i + frame * 960) / 17) * 9000),
+        i * 2,
+      );
+    }
+    const [a, b] = streams.map(({ encoder, decoder }) => {
+      const packet = encoder.encode(pcm);
+      return { packet, pcm: decoder.decode(packet) };
+    });
+    t.alike(a.packet, b.packet);
+    t.alike(a.pcm, b.pcm);
+    t.is(a.pcm.length, 1920);
+    t.ok(a.pcm.some((byte) => byte));
+  };
+  for (let i = 0; i < 3; i++) step(i);
+  const before = grown.wasm.HEAPU8.buffer;
+  const ptr = grown.wasm._malloc(before.byteLength);
+  t.ok(ptr);
+  grown.wasm._free(ptr);
+  t.is(before.byteLength, 0, "the old heap is detached");
+  for (let i = 3; i < 6; i++) step(i);
+  for (const { encoder, decoder } of streams) {
+    encoder.destroy();
+    decoder.destroy();
+  }
+});
+
+test("a destroyed Opus stream ignores further calls", (t) => {
+  const codec = OpusCodec.createDecoder();
+  const packet = codec.encode(Buffer.alloc(1920));
+  codec.destroy();
+  codec.destroy();
+  t.is(codec.encode(Buffer.alloc(1920)), null);
+  t.is(codec.decode(packet), null);
+  t.execution(() => codec.setBitrate(24000));
+});

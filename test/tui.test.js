@@ -237,8 +237,6 @@ test("Node terminal routes bracketed paste once and restores input", (t) => {
   input.setRawMode = (value) => {
     input.isRaw = value;
   };
-  const before = process.env.PARON_BUILTIN;
-  process.env.PARON_BUILTIN = "1";
   const actions = [];
   try {
     const stop = listen(
@@ -253,8 +251,6 @@ test("Node terminal routes bracketed paste once and restores input", (t) => {
     t.alike(actions, [{ paste: "m\r\nq" }, "palette", "escape"]);
     t.is(input.isRaw, false);
   } finally {
-    if (before === undefined) delete process.env.PARON_BUILTIN;
-    else process.env.PARON_BUILTIN = before;
     input.destroy();
     output.destroy();
   }

@@ -2,19 +2,12 @@ const readline = require("node:readline");
 const { mouseParser } = require("./mouse");
 
 function listen(input, output, key, resize, options = {}) {
-  let term;
-  if (!process.env.PARON_BUILTIN) {
-    try {
-      require.resolve("terminal-kit");
-      term = require("terminal-kit").terminal;
-    } catch (err) {
-      if (err.code !== "MODULE_NOT_FOUND") throw err;
-    }
-  }
   let enabled = options.mouse !== false;
   const setMouse = (on) => {
+    if (!on && options.hover) output.write("\x1b[?1003l");
     enabled = on;
     output.write(on ? "\x1b[?1006h\x1b[?1000h" : "\x1b[?1000l\x1b[?1006l");
+    if (on && options.hover) output.write("\x1b[?1003h");
   };
   const toggle = () => {
     setMouse(!enabled);
@@ -30,64 +23,13 @@ function listen(input, output, key, resize, options = {}) {
     ) {
       return;
     }
+    if (button === 35) return options.hover?.({ x, y });
     if (button !== 0 && button !== 64 && button !== 65) return;
     const event = { x, y, delta: button === 0 ? 0 : button === 64 ? -1 : 1 };
+    options.hover?.(null);
     options.frame?.()?.mouse?.(event);
   };
   output.on("resize", resize);
-  if (term) {
-    const mouse = (name, data) => {
-      if (data.shift || data.alt || data.ctrl) return;
-      if (name === "MOUSE_LEFT_BUTTON_PRESSED") send(0, data.x, data.y);
-      if (name === "MOUSE_WHEEL_UP") send(64, data.x, data.y);
-      if (name === "MOUSE_WHEEL_DOWN") send(65, data.x, data.y);
-    };
-    const handle = (name, matches, data) => {
-      if (name === "F6") return toggle();
-      const aliases = {
-        TAB: "tab",
-        F2: "f2",
-        F3: "f3",
-        F4: "f4",
-        F5: "f5",
-        CTRL_C: "interrupt",
-        CTRL_K: "palette",
-        CTRL_U: "clear",
-        CTRL_W: "word",
-        CTRL_A: "home",
-        CTRL_E: "end",
-        CTRL_LEFT: "wordleft",
-        CTRL_RIGHT: "wordright",
-        ESCAPE: "escape",
-        ENTER: "return",
-        KP_ENTER: "return",
-        BACKSPACE: "backspace",
-        HOME: "home",
-        END: "end",
-        DELETE: "delete",
-        UP: "up",
-        DOWN: "down",
-        LEFT: "left",
-        RIGHT: "right",
-        PAGE_UP: "pageup",
-        PAGE_DOWN: "pagedown",
-        SPACE: " ",
-      };
-      if (data?.isCharacter) key(name);
-      else if (aliases[name]) key(aliases[name]);
-    };
-    term.on("key", handle);
-    term.on("mouse", mouse);
-    term.grabInput();
-    if (enabled) setMouse(true);
-    return () => {
-      setMouse(false);
-      term.removeListener("mouse", mouse);
-      term.removeListener("key", handle);
-      term.grabInput(false);
-      output.off("resize", resize);
-    };
-  }
   const raw = input.isRaw;
   readline.emitKeypressEvents(input, { escapeCodeTimeout: 60 });
   const parseMouse = mouseParser(send);
@@ -111,6 +53,8 @@ function listen(input, output, key, resize, options = {}) {
       const action = {
         c: "interrupt",
         k: "palette",
+        f: "find",
+        t: "typing",
         u: "clear",
         w: "word",
         a: "home",

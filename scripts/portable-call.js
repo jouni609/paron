@@ -8,8 +8,8 @@ const watch = (room, event) =>
   once(room, event, { signal: AbortSignal.timeout(10000) });
 async function check() {
   const net = await testnet(3);
-  const a = new Room({ name: "A", bootstrap: net.bootstrap });
-  const b = new Room({ name: "B", bootstrap: net.bootstrap });
+  const a = new Room({ name: "A", bootstrap: net.bootstrap, datagrams: true });
+  const b = new Room({ name: "B", bootstrap: net.bootstrap, datagrams: true });
   const codec = new Codec();
   const decoder = Codec.createDecoder();
   try {
@@ -21,6 +21,10 @@ async function check() {
       [a, b],
       [b, a],
     ]) {
+      const signal = AbortSignal.timeout(10000);
+      while (sender.networkStats()[0].transport !== "Datagram") {
+        await once(sender, "network", { signal });
+      }
       const chat = watch(recipient, "chat");
       sender.broadcastChat("Ääni");
       assert.equal((await chat)[0].text, "Ääni");
@@ -31,7 +35,7 @@ async function check() {
       assert.deepEqual(msg.data, packet);
       assert.equal(decoder.decode(msg.data).length, 1920);
     }
-    console.log("Portable chat and Opus OK in both directions");
+    console.log("Portable chat and Opus datagrams OK in both directions");
   } finally {
     decoder.destroy();
     codec.destroy();

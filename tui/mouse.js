@@ -3,6 +3,8 @@
 // Bind actions to the cells actually drawn. Input reports are one-based,
 // layout coordinates are zero-based and relative to the centered view.
 function targets(lines, owner, left, top, width) {
+  // screen.js loads this module first, so look the helper up on use.
+  const { cells } = require("./screen");
   const regions = [];
   const { mode, session, picker } = owner;
   const click = (row, x, w, action) =>
@@ -13,12 +15,13 @@ function targets(lines, owner, left, top, width) {
   const links = (row, x, text, actions) => {
     for (const [label, action] of Object.entries(actions)) {
       const at = text.indexOf(label);
-      if (at >= 0 && x + at + label.length <= width) {
-        click(row, x + at, label.length, action);
-      }
+      if (at < 0) continue;
+      const start = x + cells(text.slice(0, at));
+      const w = cells(label);
+      if (start + w <= width) click(row, start, w, action);
     }
   };
-  lines.mouse = ({ x, y, delta }) => {
+  const hit = ({ x, y, delta }) => {
     if (
       owner.closed ||
       owner.mode !== mode ||
@@ -41,9 +44,18 @@ function targets(lines, owner, left, top, width) {
       ) {
         continue;
       }
-      if (typeof r.action === "string") return owner.key(r.action);
-      return r.action(col - r.x, delta);
+      return r;
     }
+  };
+  lines.hover = (point) => {
+    const r = hit(point);
+    if (r) return { y: top + r.row, x: left + r.x, w: r.w };
+  };
+  lines.mouse = (event) => {
+    const r = hit(event);
+    if (!r) return;
+    if (typeof r.action === "string") return owner.key(r.action);
+    return r.action(event.x - left - 1 - r.x, event.delta);
   };
   const navigate = (_x, delta) => owner.key(delta < 0 ? "up" : "down");
   return { click, wheel, links, navigate };

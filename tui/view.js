@@ -21,6 +21,13 @@ const wordmark = [
   "██       ██    ██  ██  ▀██  ██    ██  ██  ▀███",
   "██       ██    ██  ██   ██   ▀████▀   ██   ▀██",
 ];
+const icons = {
+  new: "+",
+  favorites: "☆",
+  audio: "∿",
+  settings: "≡",
+  name: "@",
+};
 const keys = {
   mute: "M",
   sound: "D",
@@ -34,31 +41,61 @@ const keys = {
 };
 
 function prompt(ui, app) {
-  const { w, h, part, row, rule, caret, paired, full } = ui;
+  const { w, h, part, row, caret, paired, full } = ui;
   const { mode, session: s } = app;
   const commands = mode === "commands";
+  const finding = mode === "find";
   const selected = mode === "lobby" && app.lobbyIndex !== -1;
   const active = mode !== "room" && !selected;
-  const key = commands ? "query" : s ? "draft" : app.focus ? "target" : "name";
+  const key = finding
+    ? "findText"
+    : commands
+      ? "query"
+      : s
+        ? "draft"
+        : app.focus
+          ? "target"
+          : "name";
   const value = app[key];
   const pos = app.cursor[key] ?? Array.from(value).length;
-  const hint = commands
-    ? " Find a command"
-    : s
-      ? active
-        ? "Write a message  ·  @ people"
-        : "Press Enter to chat"
-      : app.focus
-        ? "Room name or invite link"
-        : "Display name";
+  const hint = finding
+    ? "Search messages or names"
+    : commands
+      ? " Find a command"
+      : s
+        ? active
+          ? "Write a message  ·  @ people"
+          : "Press Enter to chat"
+        : app.focus
+          ? "Room name or invite link"
+          : "Display name";
+  const reserved = commands
+    ? Math.min(7, h - 7, (s ? app.roomActions : app.lobbyActions).length)
+    : 0;
   const input = editor(
     value,
     pos,
     w - 7,
-    active ? Math.min(4, 1 + Math.floor((h - 13) / 3)) : 1,
+    mode === "chat" ? Math.min(4, 1 + Math.floor((h - 13) / 3)) : 1,
   );
-  const y = h - 3 - input.rows.length;
-  rule(y, active ? 3 : 7);
+  const y = h - 3 - input.rows.length - reserved;
+  const border = (line, first) => {
+    const tint = active ? 5 : 7;
+    row(
+      line,
+      part(" " + (first ? "╭─" : "╰─"), 3, tint),
+      part("─".repeat(w - 6), w - 6, 7),
+      part((first ? "─╮" : "─╯") + " ", 3, tint),
+    );
+  };
+  border(y, true);
+  const inputRow = (line, ...chunks) =>
+    row(
+      line,
+      part(" │", 2, active ? 5 : 7),
+      ...chunks,
+      part("│ ", 2, active ? 5 : 7),
+    );
   input.rows.forEach((text, i) => {
     if (!commands) {
       ui.click(y + i + 1, 0, w, (col) => {
@@ -70,28 +107,40 @@ function prompt(ui, app) {
         app.paint();
       });
     }
-    const prefix = i ? "     " : commands ? "  ❯ /" : "  ❯  ";
+    const prefix = i ? "   " : commands ? " ❯/" : finding ? " ? " : " ❯ ";
     const cmd = commands && value ? app.commands[app.choice]?.[0] : null;
     if (cmd?.startsWith(value.toLowerCase()) && cmd.length > value.length) {
       ui.click(y + i + 1, 5, w - 5, "tab");
-      row(
+      inputRow(
         y + i + 1,
-        part(prefix, 5, 5),
+        part(prefix, 3, 5),
         part(value, value.length),
-        part(cmd.slice(value.length) + "   ⇥ Tab", w - 5 - value.length, 3),
+        part(cmd.slice(value.length) + "   ⇥ Tab", w - 7 - value.length, 3),
       );
     } else {
-      row(
+      inputRow(
         y + i + 1,
-        part(prefix, 5, active ? 5 : 3),
-        part(value ? text : hint, w - 5, value && active ? 2 : 3),
+        part(prefix, 3, active ? 5 : 3),
+        part(value ? text : hint, w - 7, value && active ? 2 : 3),
       );
     }
   });
-  rule(h - 2, active ? 3 : 7);
+  border(h - 2 - reserved, false);
   if (active) caret(y + 1 + input.y, 5 + input.x);
   if (app.error) full(h - 1, app.error, 6);
-  else if (commands) {
+  else if (finding) {
+    const text =
+      w >= 58
+        ? "↑ Older   ↓ Newer   Enter Jump   Esc Back"
+        : "↑↓ Match   Enter Jump   Esc Back";
+    full(h - 1, text, 3);
+    ui.links(h - 1, 2, text, {
+      "↑": "up",
+      "↓": "down",
+      "Enter Jump": "return",
+      "Esc Back": "escape",
+    });
+  } else if (commands) {
     const hint =
       w >= 52
         ? "↑↓ Select    Tab Complete    Enter Run    Esc Back"
@@ -178,7 +227,9 @@ function prompt(ui, app) {
           : "C Expand    / Commands    I Invite"
         : narrow
           ? "/ Commands"
-          : "/ Commands    I Invite    ? Keys";
+          : w >= 88
+            ? "/ Commands    ? Keys"
+            : "/ Commands    I Invite    ? Keys";
     const right = narrow
       ? s.demo
         ? "Esc Leave  P Talk"
@@ -229,17 +280,18 @@ function mentions(ui, app, bottom) {
 function menu(ui, app, bottom) {
   const { w, part, row, paired } = ui;
   const matches = app.commands;
-  const max = Math.min(7, bottom - 3);
+  const max = ui.h - bottom - 4;
+  app.menuPage = max;
   const size = Math.max(1, Math.min(matches.length, max));
   const first = Math.max(
     0,
     Math.min(app.choice - Math.floor(size / 2), matches.length - size),
   );
-  const top = bottom - size - 1;
-  ui.wheel(top, size + 1, 0, w, ui.navigate);
+  const top = bottom + 2;
+  ui.wheel(bottom - 1, max + 4, 0, w, ui.navigate);
   paired(
-    top,
-    "Commands",
+    bottom - 1,
+    app.session ? "Room commands" : "Lobby commands",
     matches.length ? app.choice + 1 + " / " + matches.length : "",
     3,
   );
@@ -265,18 +317,40 @@ function menu(ui, app, bottom) {
       top + 1 + i,
       part((active ? "  ❯ /" : "    /") + cmd, n, active ? 5 : 2, bg),
       part(label, w - n - end, active ? 2 : 3, bg),
-      part(key, end, 3, bg),
+      part(key, end, active ? 5 : 3, bg),
     );
   }
-  return top;
+  return bottom - 1;
+}
+
+function brand(ui, y) {
+  const wave = [
+    "      ██      ",
+    "   ▄▄ ██ ▄▄   ",
+    "██ ██ ██ ██ ██",
+    "   ▀▀ ██ ▀▀   ",
+    "      ██      ",
+  ];
+  const wide = ui.w >= 66;
+  wordmark.forEach((line, i) => {
+    const tone = [2, 2, 8, 9, 10][i];
+    if (wide) {
+      ui.centered(
+        y + i,
+        cells(line) + 17,
+        ui.part(wave[i], 17, 5),
+        ui.part(line, cells(line), tone),
+      );
+    } else ui.center(y + i, line, tone);
+  });
 }
 
 function lobby(ui, app, bottom) {
   const { w, center, centered, part } = ui;
   const welcome = app.mode === "welcome";
   const actions = app.lobbyActions;
-  const span = Math.min(38, w - 4);
-  const spaced = bottom >= 22;
+  const span = Math.min(46, w - 4);
+  const spaced = bottom >= 21;
   const height = welcome
     ? 4
     : actions.length * (spaced ? 2 : 1) + (bottom >= 16 ? 2 : 0);
@@ -284,8 +358,9 @@ function lobby(ui, app, bottom) {
   const gap = big ? 2 : 1;
   let y = Math.max(0, Math.floor((bottom - height - gap - (big ? 5 : 1)) / 2));
   if (big) {
-    wordmark.forEach((line, i) => center(y++, line, [2, 8, 9, 10, 3][i]));
-  } else center(y++, "▂▅█▃  P A R O N", 2);
+    brand(ui, y);
+    y += 5;
+  } else center(y++, "▂▅█▃  P A R O N", 5);
   y += gap;
   if (welcome) {
     center(y++, "Welcome to Paron");
@@ -311,9 +386,10 @@ function lobby(ui, app, bottom) {
     centered(
       y,
       span,
-      part(current ? " ❯ " : "", 3, 5, bg),
-      part(label, span - 9, current ? 5 : 2, bg),
-      part(key, 6, 3, bg),
+      part(current ? " ❯ " : "   ", 3, 5, bg),
+      part(icons[action], 3, current ? 5 : 3, bg),
+      part(label, span - 12, current ? 5 : 2, bg),
+      part(key, 6, current ? 5 : 3, bg),
     );
     ui.click(y, left, span, () => app.lobbyAction(action));
     y += spaced ? 2 : 1;
@@ -364,7 +440,12 @@ function panel(ui, app, status) {
     mode === "settings" && app.options.profileId
       ? "Profile " + app.options.profileId.slice(0, 8)
       : s?.title || status;
-  paired(0, titles[mode], fit(detail, Math.max(8, w - 26)).trimEnd(), 2);
+  paired(
+    0,
+    "▂▅█  " + titles[mode],
+    fit(detail, Math.max(8, w - 26)).trimEnd(),
+    5,
+  );
   rule(1);
   rule(bottom - 1);
   const option = (i, active, title, value = "", tint = 2) => {
@@ -514,6 +595,7 @@ function panel(ui, app, status) {
     const rows = [
       ["Chat", "Enter / Space"],
       ["Commands", "/  Ctrl+K"],
+      ...(h >= 15 ? [["Find / Keep typing", "Ctrl+F  Ctrl+T"]] : []),
       ...(["Muted", "On"].includes(s.mic)
         ? [["Mic / Sound / Levels", "M  D  V"]]
         : []),
@@ -552,6 +634,8 @@ function panel(ui, app, status) {
         ["Buffer target", ms(peer.target)],
         ["Sequence gaps", peer.gaps ?? "--"],
         ["Send skips", peer.skipped ?? "--"],
+        ["Voice out", peer.transport],
+        ["Repaired in", peer.recovered ?? "--"],
       ].forEach(([a, b], i) => paired(4 + i, a, String(b), 3, 2));
       if (peer.target === null) full(10, "Legacy peer", 3);
     } else {
@@ -650,14 +734,21 @@ function render(app, cols, rows, depth = 24) {
     return lines;
   }
 
-  const main = ["lobby", "welcome", "room", "chat", "commands"].includes(mode);
+  const main = [
+    "lobby",
+    "welcome",
+    "room",
+    "chat",
+    "commands",
+    "find",
+  ].includes(mode);
   const ui = screen(
     cols,
     rows,
     theme,
     depth,
-    main ? 112 : 70,
-    main ? Infinity : 18,
+    main ? (s ? 112 : 78) : 70,
+    main ? (s ? Infinity : mode === "welcome" ? 20 : 27) : 18,
     app,
   );
   if (!main) panel(ui, app, status);
@@ -676,9 +767,7 @@ function render(app, cols, rows, depth = 24) {
       );
     } else if (mode !== "commands") lobby(ui, app, bottom);
     else if (bottom > 8) {
-      wordmark.forEach((line, i) => {
-        if (ui.w >= 50) ui.center(Math.floor((bottom - 5) / 2) + i, line, 3);
-      });
+      if (ui.w >= 50) brand(ui, Math.floor((bottom - 5) / 2));
     }
   }
   return ui.lines;

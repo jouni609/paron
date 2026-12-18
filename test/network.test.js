@@ -10,15 +10,15 @@ const { EventEmitter } = require("events");
 const watch = (obj, event) =>
   once(obj, event, { signal: AbortSignal.timeout(6000) });
 
-async function pair(t, timing = true) {
+async function pair(t, timing = true, datagrams = true) {
   const net = await createTestnet(3);
   const swarmOptions = {
     bootstrap: net.bootstrap,
     backoffs: [100, 200, 500, 1000],
     jitter: 0,
   };
-  const a = new Room({ name: "A", swarmOptions });
-  const b = new Room({ name: "B", swarmOptions, timing });
+  const a = new Room({ name: "A", swarmOptions, datagrams: true });
+  const b = new Room({ name: "B", swarmOptions, timing, datagrams });
   t.teardown(async () => {
     await Promise.all([a.leave(), b.leave()]);
     await net.destroy();
@@ -336,4 +336,61 @@ test("simultaneous open tie-breaker keeps the lower peerId initiator on both sid
   t.ok(c2a.destroyed || c2b.destroyed);
   t.absent(c1a.destroyed);
   t.absent(c1b.destroyed);
+});
+
+test("negotiated encrypted voice bypasses a stalled chat stream and repairs an isolated loss", async (t) => {
+  const { a, b } = await pair(t);
+  const peer = a.peers.get(b.peerId);
+  const signal = AbortSignal.timeout(6000);
+  while (a.networkStats()[0].transport !== "Datagram") {
+    await once(a, "network", { signal });
+  }
+  const send = peer.conn.send.bind(peer.conn);
+  let i = 0;
+  let delayed;
+  peer.conn.send = (bytes) => {
+    if (bytes.length > 4 && ++i === 2) {
+      delayed = bytes;
+      return Promise.resolve(true);
+    }
+    return send(bytes);
+  };
+  const received = [];
+  b.on("audio", ({ data }) => received.push(data[0]));
+  const channel = peer.channel;
+  peer.channel = { drained: false };
+  const last = watch(b, "audio");
+  a.broadcastAudio(Buffer.from([1]));
+  await last;
+  a.broadcastAudio(Buffer.from([2]));
+  const repaired = watch(b, "audio");
+  a.broadcastAudio(Buffer.from([3]));
+  await repaired;
+  peer.channel = channel;
+  t.alike(received, [1, 2, 3]);
+  t.is(b.networkStats()[0].recovered, 1);
+  t.is(b.networkStats()[0].gaps, 0);
+  t.is(a.networkStats()[0].skipped, 0);
+  const muted = watch(b, "peer-state");
+  a.setMute(true);
+  await muted;
+  a.broadcastAudio(Buffer.from([99]));
+  const unmuted = watch(b, "peer-state");
+  a.setMute(false);
+  await unmuted;
+  await send(delayed);
+  const tail = watch(b, "audio");
+  a.broadcastAudio(Buffer.from([4]));
+  await tail;
+  t.alike(received, [1, 2, 3, 4]);
+});
+test("timed stream stays compatible when one side has disabled datagrams", async (t) => {
+  const { a, b } = await pair(t, true, false);
+  const ready = watch(b, "audio");
+  a.broadcastAudio(Buffer.from([7]));
+  const [frame] = await ready;
+  t.is(frame.target, 20);
+  t.is(frame.data[0], 7);
+  t.is(a.networkStats()[0].transport, "Stream");
+  t.absent(b.peers.get(a.peerId).voice);
 });

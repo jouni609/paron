@@ -3,12 +3,11 @@
 Use Node 22 in an interactive terminal. The TUI has its own entry point so
 the original CLI and its packaging path keep working independently.
 Install the root project dependencies for live calls. The demo can run with
-Node alone. Install Terminal-kit with `npm install --prefix tui` from the root.
-Set `PARON_BUILTIN=1` to explicitly use the Node input adapter.
+Node alone.
 
 ## Mouse
 
-Mouse input starts enabled in terminals that report mouse events, including Windows Terminal. Press **F6** to return the mouse to the terminal for text selection and copying. Press it again to resume. Use `--no-mouse` to start with capture off. Keyboard controls remain available.
+Hovering over a clickable action highlights it in color terminals that report motion. Keyboard focus and text cursors stay in place. Mouse input starts enabled in terminals that report mouse events, including Windows Terminal. Press **F6** to return the mouse to the terminal for text selection and copying. Press it again to resume. Use `--no-mouse` to start with capture off. Keyboard controls remain available.
 
 - Click a lobby action, favorite, command, device or name suggestion to select it. Click inside the input field to position the cursor.
 - Click Mic or Sound to toggle it, including while composing. Click another participant to open their local volume control, then click the level bar. The left end mutes, the midpoint is 100% and the right end is 200%.
@@ -81,6 +80,12 @@ Press `/` in the room or in an empty composer to filter commands by name or desc
 same menu while writing and restores the cursor after the action. Use
 `//` to begin a message with a literal slash.
 
+Ctrl+K accepts abbreviations such as `stng` for Settings when there is no direct match. You can paste a search term. Home and End select the first and last results. PgUp and PgDn move one page.
+
+Press **Ctrl+F** or run **/find** to search the current room’s in-memory history by message or name. The newest match appears first. Up moves to older matches and Down to newer ones. The mouse wheel also moves between results. Enter jumps to a match. Esc restores your previous reading position. Both preserve your draft.
+
+Press **Ctrl+T** or use **/chat** to keep the composer open after sending. Press it again to switch back. Esc holds your draft and returns to room shortcuts. The preference resets on leaving. PgUp and PgDn also scroll while composing.
+
 Type @ in a draft to find a participant, then use Up/Down and Tab to insert their name as plain text. Esc dismisses suggestions. The composer wraps up to four visible lines. Ctrl+Left and Ctrl+Right move by word where supported.
 
 When you scroll up, incoming messages leave your reading position in place while the history header counts new messages. Press End to catch up.
@@ -90,7 +95,7 @@ message and Down returns to newer messages and the original draft. The last
 32 sent entries stay in memory until you leave. Ctrl+W removes the previous
 word, Ctrl+U clears the field and Ctrl+A / Ctrl+E move to either end.
 
-With the Node adapter and a terminal supporting bracketed paste, pasting in
+In a terminal supporting bracketed paste, pasting in
 the room opens a draft. Line breaks become spaces. Enter sends the message.
 
 Use Left, Right, Home and End inside fields. Backspace and Delete remove
@@ -118,9 +123,9 @@ indicates recent audio packets, including silence in continuous mode.
 
 - **main.js** owns flags, preferences, alternate screen and cleanup. It combines
   events in the same event-loop turn into one paint. There is no frame timer.
-- **terminal.js** translates Terminal-kit or Node key events into common actions.
+- **terminal.js** translates Node key events into common actions.
   **mouse.js** associates clicks and wheel events with visible cells in the last displayed frame.
-  The ANSI writer compares complete rows and emits changed rows in one write.
+  The ANSI writer compares complete rows and emits changed rows in one write. Pointer movement reuses the rendered frame. If terminal writes back up, only the latest state is drawn after the stream drains.
 - **app.js** routes input by view. Chat consumes printable shortcuts as text.
 - **session.js** adapts the existing room and audio events. Live sessions load
   those modules on demand. A speaker stays highlighted until 550 ms after
@@ -137,7 +142,7 @@ indicates recent audio packets, including silence in continuous mode.
 Run `npm test` from the root. The suite includes an isolated two-peer DHT
 test. For manual checks, open the demo, switch themes, resize while typing,
 then quit and verify the original terminal contents and cursor return.
-Compare both input adapters. For voice checks, use headphones on two hosts,
+For voice checks, use headphones on two hosts,
 join by invite, then unmute one microphone at a time and verify D and M
 independently. Test simultaneous speech before relying on group calls.
 
@@ -158,13 +163,15 @@ Use **/network** in a live room, including text-only mode. Up and Down
 select a peer. Tab switches between network and audio statistics when
 audio is available. Esc returns to the previous view, preserving your draft.
 
-| Metric         | Meaning                                                         |
-| -------------- | --------------------------------------------------------------- |
-| Round trip     | Time between sending a probe and receiving its reply            |
-| Arrival jitter | Smoothed absolute difference between receive and send intervals |
-| Buffer target  | Desired delay for the next burst after an empty queue           |
-| Sequence gaps  | Missing sequence numbers, including remote send skips           |
-| Send skips     | Local audio frames skipped for this congested connection        |
+| Metric         | Meaning                                                            |
+| -------------- | ------------------------------------------------------------------ |
+| Round trip     | Time between sending a probe and receiving its reply               |
+| Arrival jitter | Smoothed absolute difference between receive and send intervals    |
+| Buffer target  | Desired delay for the next burst after an empty queue              |
+| Sequence gaps  | Missing sequence numbers after repair, including remote send skips |
+| Send skips     | Local audio frames skipped for this congested connection           |
+| Voice out      | Current outgoing route, Datagram or Stream                         |
+| Repaired in    | Incoming frames restored from a later packet                       |
 
 These are per-connection measurements. Missing values appear as `--`.
 Sequence gaps alone cannot establish packet loss. RTT does not include

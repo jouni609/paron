@@ -4,8 +4,9 @@ const { test } = require("brittle");
 const { PassThrough } = require("node:stream");
 const App = require("../tui/app");
 const { render } = require("../tui/view");
-const { cells } = require("../tui/screen");
+const { cells, highlight } = require("../tui/screen");
 const { listen } = require("../tui/terminal");
+const { targets } = require("../tui/mouse");
 
 function make(options = {}) {
   return new App(
@@ -38,8 +39,6 @@ test("Node mouse input consumes split clicks, releases and wheel reports, preser
   output.on("data", (buf) => {
     ansi += buf;
   });
-  const old = process.env.PARON_BUILTIN;
-  process.env.PARON_BUILTIN = "1";
   try {
     const stop = listen(
       input,
@@ -73,8 +72,6 @@ test("Node mouse input consumes split clicks, releases and wheel reports, preser
     t.ok(ansi.endsWith("\x1b[?1000l\x1b[?1006l\x1b[?2004l"));
     t.absent(input.isRaw);
   } finally {
-    if (old === undefined) delete process.env.PARON_BUILTIN;
-    else process.env.PARON_BUILTIN = old;
     input.destroy();
     output.destroy();
   }
@@ -221,4 +218,89 @@ test("selecting devices by mouse does not start capture and search retains the s
   t.absent(app.picker.audio);
   at(draw(), "Esc Back");
   t.absent(app.picker);
+});
+
+test("hover highlights only actionable cells without changing keyboard selection or cursor", (t) => {
+  const app = make();
+  for (const depth of [4, 8, 24]) {
+    const frame = render(app, 128, 40, depth);
+    const y = frame.findIndex((l) => l.includes("Settings"));
+    const plain = (line) => line.replace(/\x1b\[[0-9;]*m/g, "");
+    const x = plain(frame[y]).indexOf("Settings");
+    const active = highlight(frame, { x: x + 2, y: y + 1 }, app.theme, depth);
+    t.is(active.caret, frame.caret);
+    t.alike(active.map(plain), frame.map(plain));
+    t.is(active.filter((l, i) => l !== frame[i]).length, 1);
+    t.not(active[y], frame[y]);
+    t.is(app.lobbyIndex, -1);
+    t.is(highlight(frame, { x: 1, y: 1 }, app.theme, depth), frame);
+  }
+});
+test("SGR motion is separate from clicks and disabled on exit", (t) => {
+  const input = new PassThrough(),
+    output = new PassThrough();
+  input.setRawMode = () => {};
+  const events = [];
+  let raw = "";
+  output.on("data", (b) => {
+    raw += b;
+  });
+  try {
+    const stop = listen(
+      input,
+      output,
+      (k) => events.push(k),
+      () => {},
+      {
+        hover: (point) => events.push(point),
+        frame: () => ({ mouse: (event) => events.push(event) }),
+      },
+    );
+    input.write("\x1b[<35;11;");
+    input.write("5M\x1b[<0;11;5M\x06\x14");
+    stop();
+    t.alike(events, [
+      { x: 11, y: 5 },
+      null,
+      { x: 11, y: 5, delta: 0 },
+      "find",
+      "typing",
+    ]);
+    t.ok(raw.includes("\x1b[?1003h"));
+    t.ok(raw.includes("\x1b[?1003l"));
+  } finally {
+    input.destroy();
+    output.destroy();
+  }
+});
+test("chat search, wheel navigation and continuous typing can be used by mouse", async (t) => {
+  const app = make({ target: "Room" });
+  await app.join();
+  const draw = () => render(app, 96, 24, 24);
+  at(draw(), "Press Enter");
+  at(draw(), "Keep typing");
+  t.ok(app.keepTyping);
+  at(draw(), "Ctrl+F Find");
+  app.key("e");
+  const before = app.results.current;
+  at(draw(), "Find in chat", 0, -1);
+  t.not(app.results.current, before);
+  at(draw(), "Esc Back");
+  t.is(app.mode, "chat");
+  await app.leave();
+});
+
+test("footer links count terminal cells before and inside wide labels", (t) => {
+  const lines = [""];
+  const keys = [];
+  const owner = { key: (k) => keys.push(k) };
+  const ui = targets(lines, owner, 0, 0, 20);
+  ui.links(0, 2, "日本 👍 Open 世界", { Open: "open", 世界: "world" });
+  t.alike(lines.hover({ x: 11, y: 1 }), { x: 10, y: 0, w: 4 });
+  t.alike(lines.hover({ x: 19, y: 1 }), { x: 15, y: 0, w: 4 });
+  for (const x of [10, 11, 14, 15, 16, 19, 20]) lines.mouse({ x, y: 1 });
+  t.alike(keys, ["open", "open", "world", "world"]);
+  // A label that only fits when counted in UTF-16 units is cut off.
+  ui.links(0, 15, "世界人", { 世界人: "cut" });
+  t.alike(lines.hover({ x: 20, y: 1 }), undefined);
 });

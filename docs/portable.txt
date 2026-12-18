@@ -1,9 +1,11 @@
-Paron 0.1.0-alpha.5 | Windows x64
+Paron 0.1.0-alpha.7 | Windows x64
 Open paron.exe directly. If using the optional ZIP, extract the whole folder first.
 Choose a name, select each device with Enter and arrows. Use headphones.
 Enter on Test audio records three seconds locally. T saves. Esc skips audio.
 B compares the same recording in PCM and Opus.
-Click a menu item or action. Scroll chat with the mouse wheel.
+Use /network in a room to check the voice route and repaired packets.
+Point to highlight a control and click to use it. Scroll chat with the mouse wheel.
+Ctrl+F finds messages and names. Ctrl+T keeps chat open after sending.
 F6 toggles mouse capture. Use --no-mouse to start with it off.
 Use the arrows or Ctrl+K in the lobby. Tab edits your name.
 F5 opens audio devices. Use / inside a device list to search. F2 starts a random room.

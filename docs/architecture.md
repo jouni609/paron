@@ -2,7 +2,7 @@
 
 The Windows launcher locates runtime/node.exe and tui/main.js relative to itself and waits for the child process. The terminal adapter coalesces paints and writes changed lines on events. The app owns navigation. Each live session owns a room, optional audio streams and hotkey polling. Closing a session stops hotkeys, audio and discovery.
 
-Room names map to a SHA-256 topic. Hyperswarm discovers peers through a distributed hash table and establishes encrypted streams. Protomux carries chat, presence and Opus. Each speaker sends a copy to each connected peer. There is no central account or mixing service. The invite checksum detects typos only.
+Room names map to a SHA-256 topic. Hyperswarm discovers peers through a distributed hash table and establishes encrypted streams. Protomux carries chat, presence and the fallback audio stream. Each speaker sends a copy to each connected peer. There is no central account or mixing service. The invite checksum detects typos only.
 
 ## Connection quality
 
@@ -11,6 +11,20 @@ advertise `timing: 1` does each Opus message include an eight-byte prefix
 (uint32 LE sequence number and monotonic send time in milliseconds).
 Older peers continue to exchange raw Opus. A stalled transport skips new
 audio for that peer until it drains. Other listeners keep receiving audio.
+
+Peers that also advertise `datagrams: 1` probe SecretStream's encrypted
+message path after a stream pong. A four-byte probe ID is acknowledged
+over the ordered state channel. Each direction switches independently.
+Confirmations expire after 6.5 seconds. Unmuting starts on the stream until
+a fresh probe succeeds. Mute clears the previous frame and sends a sequence
+boundary to reject late voice from the previous talk burst.
+
+A voice datagram holds a uint16 LE primary length, the timed frame and
+optionally the preceding timed frame. The total is capped at 1100 bytes.
+Oversized primary frames use the stream. At most four datagram writes may
+be outstanding per peer. The receiver uses sequence numbers to repair
+a missing predecessor before decoding, rejects duplicates and ignores
+repairs when estimating jitter. A burst loss can still leave sequence gaps.
 
 Timed peers exchange probes every three seconds. After 18 seconds without
 incoming activity, Paron closes the stalled connection so Hyperswarm can

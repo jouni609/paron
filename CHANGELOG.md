@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.0-alpha.7 · Windows preview
+
+- Add Pear preview packaging, dry-run checks and a reusable publish and seed workflow for the standalone Windows binary.
+- Refresh the lobby, room, speaker highlights and prompt. Add mouse hover feedback, coalesce resize events and wait for slow terminal output.
+- Find chat messages and names with Ctrl+F or `/find`. Keep typing after sending with Ctrl+T or `/chat`.
+- Keep command search in place as results narrow. Support abbreviations, pasted queries, Home, End and page keys.
+- Keep existing Opus streams working when the shared WASM heap grows. Report failed PortAudio writes once.
+- Remove the optional Terminal-kit input adapter. Align click targets after wide characters, hide the zero count in narrow chat history and list duplicate names once in @ completion.
+
+## 0.1.0-alpha.6 · Windows preview
+
+- Switch Opus to restricted low delay and feed PortAudio in 10 ms playback blocks. Keep 20 ms frames on the wire and use one frame of capture scratch space.
+- Negotiate encrypted voice datagrams with a timed stream fallback. Recover isolated losses from the next packet when available. This can nearly double the voice payload.
+- Show the outgoing route and incoming repairs in `/network`. Set `PARON_VOICE=stream` for the previous transport.
+
 ## 0.1.0-alpha.5 · Windows preview
 
 - Add mouse clicks for menus, device selection, speaker levels, text fields and chat controls. Scroll chat, people and lists with the wheel.

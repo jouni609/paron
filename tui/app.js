@@ -149,6 +149,9 @@ class App {
     this.savedDraft = this.draft = this.query = "";
     this.back = "room";
     this.historyTail = null;
+    this.keepTyping = false;
+    this.findText = "";
+    this.findPick = this.jumpTo = null;
     this.unread = 0;
     this.mentionIndex = 0;
     this.hideMentions = false;
@@ -187,10 +190,11 @@ class App {
     const match = prefix.match(/(?:^|\s)@([^\s@]*)$/u);
     if (!match) return null;
     const query = match[1].toLowerCase();
-    const names = this.session.people
+    const matches = this.session.people
       .filter((m) => !m.isSelf)
       .map((m) => clean(m.name).trim())
       .filter((name) => name && name.toLowerCase().startsWith(query));
+    const names = [...new Set(matches)];
     if (!names.length) return null;
     return {
       names,
@@ -269,6 +273,12 @@ class App {
       ["invite", "Show invite"],
       ["compact", this.compact ? "Show chat" : "Hide chat"],
       ...(!s.demo && s.code ? [["favorite", "Toggle favorite"]] : []),
+      ["find", "Find in chat", "Ctrl+F"],
+      [
+        "chat",
+        this.keepTyping ? "Close after sending" : "Keep typing after send",
+        "Ctrl+T",
+      ],
       ["help", "Keyboard shortcuts"],
     ];
   }
@@ -278,7 +288,7 @@ class App {
     const direct = items.filter(([name]) => name.startsWith(query));
     if (!query) return direct;
     const terms = query.split(/\s+/);
-    return direct.concat(
+    const matches = direct.concat(
       items.filter(([name, text]) => {
         const label = name + " " + text.toLowerCase();
         return (
@@ -286,6 +296,56 @@ class App {
         );
       }),
     );
+    if (matches.length || query.length < 2) return matches;
+    // Keep exact prefixes and descriptions ahead of abbreviated commands.
+    return items.filter(([name]) => {
+      let pos = 0;
+      for (const ch of name) if (ch === query[pos]) pos++;
+      return pos === query.length;
+    });
+  }
+  toggleTyping() {
+    this.keepTyping = !this.keepTyping;
+    this.mode = "chat";
+  }
+  openFind() {
+    if (this.mode !== "commands") this.back = this.mode;
+    this.mode = "find";
+    this.findText = "";
+    this.findPick = null;
+    delete this.cursor.findText;
+  }
+  get results() {
+    const term = this.findText.trim().toLowerCase();
+    const matches = term
+      ? this.session.history
+          .filter(
+            (msg) =>
+              clean(msg.text).toLowerCase().includes(term) ||
+              clean(msg.name).toLowerCase().includes(term),
+          )
+          .reverse()
+      : [];
+    const index = Math.max(0, matches.indexOf(this.findPick));
+    return { matches, index, current: matches[index] };
+  }
+  findKey(k) {
+    const { matches, index, current } = this.results;
+    if (k === "escape" || k === "find") this.mode = this.back;
+    else if (k === "return" && current) {
+      this.jumpTo = current;
+      this.mode = this.compact && this.back === "room" ? "chat" : this.back;
+    } else if (k === "up" || k === "down") {
+      if (matches.length) {
+        this.findPick =
+          matches[
+            (index + matches.length + (k === "up" ? 1 : -1)) % matches.length
+          ];
+      }
+    } else {
+      this.edit("findText", k, 80);
+      this.findPick = this.results.current;
+    }
   }
   get canChooseDevices() {
     return (
@@ -314,7 +374,9 @@ class App {
     } else if (k === "return" && selected) {
       if (!this.session) return this.lobbyAction(selected);
       this.mode = this.back;
-      if (selected === "audio") this.openDevices();
+      if (selected === "find") this.openFind();
+      else if (selected === "chat") this.toggleTyping();
+      else if (selected === "audio") this.openDevices();
       else if (selected === "favorite") this.toggleFavorite();
       else if (selected === "compact") this.toggleCompact();
       else if (selected === "ptt") this.session.toggleKeys(true);
@@ -330,6 +392,24 @@ class App {
     } else if ((k === "tab" || k === "right") && selected) {
       this.query = selected;
       this.choice = 0;
+    } else if (
+      matches.length &&
+      ["home", "end", "pageup", "pagedown"].includes(k)
+    ) {
+      const last = matches.length - 1;
+      this.choice =
+        k === "home"
+          ? 0
+          : k === "end"
+            ? last
+            : Math.max(
+                0,
+                Math.min(
+                  last,
+                  this.choice +
+                    (k === "pageup" ? -1 : 1) * (this.menuPage || 5),
+                ),
+              );
     } else if ((k === "up" || k === "down") && matches.length) {
       this.choice =
         (this.choice + matches.length + (k === "up" ? -1 : 1)) % matches.length;
@@ -516,6 +596,11 @@ class App {
     if (typeof k === "object") {
       const text = clean(k.paste.replace(/[\r\n\t]+/g, " ")).trim();
       if (!text) return;
+      if (this.mode === "commands") {
+        this.query = (this.query + text.replace(/^\//, "")).slice(0, 20);
+        this.choice = 0;
+        return this.paint();
+      }
       this.hideMentions = true;
       if (this.mode === "lobby") {
         this.lobbyIndex = -1;
@@ -523,14 +608,22 @@ class App {
       }
       if (this.mode === "room") this.mode = "chat";
       if (
+        this.mode !== "find" &&
         this.mode !== "welcome" &&
         this.mode !== "chat" &&
         this.mode !== "lobby"
       ) {
         return;
       }
-      const field = s ? "draft" : this.focus ? "target" : "name";
-      const limit = s ? 512 : this.focus ? 128 : 24;
+      const field =
+        this.mode === "find"
+          ? "findText"
+          : s
+            ? "draft"
+            : this.focus
+              ? "target"
+              : "name";
+      const limit = this.mode === "find" ? 80 : s ? 512 : this.focus ? 128 : 24;
       const chars = Array.from(this[field]);
       const pos = this.cursor[field] ?? chars.length;
       const insert = Array.from(text);
@@ -540,6 +633,7 @@ class App {
         chars.splice(pos, 0, ...insert);
         this[field] = chars.join("");
         this.cursor[field] = pos + insert.length;
+        if (this.mode === "find") this.findPick = this.results.current;
         this.error = "";
       }
       return this.paint();
@@ -557,7 +651,17 @@ class App {
       this.lobbyIndex = -1;
       return this.openDevices();
     }
-    if (this.mode === "welcome") {
+    if (s && k === "typing" && ["room", "chat"].includes(this.mode)) {
+      this.toggleTyping();
+    } else if (this.mode === "find") {
+      this.findKey(k);
+    } else if (
+      k === "find" &&
+      s &&
+      ["room", "chat", "commands"].includes(this.mode)
+    ) {
+      this.openFind();
+    } else if (this.mode === "welcome") {
       if (k === "escape") return this.quit();
       if (k === "return") {
         if (!this.name.trim()) this.error = "Enter a display name";
@@ -704,6 +808,10 @@ class App {
         this.lobbyIndex = -1;
         this.edit(this.focus ? "target" : "name", k, this.focus ? 128 : 24);
       }
+    } else if (this.mode === "chat" && (k === "pageup" || k === "pagedown")) {
+      return this.scrollChat(
+        (k === "pageup" ? 1 : -1) * Math.max(1, (this.chatHeight || 0) - 2),
+      );
     } else if (this.mode === "chat") {
       const mention = this.mention;
       this.hideMentions = false;
@@ -726,7 +834,7 @@ class App {
         }
         this.historyIndex = -1;
         this.savedDraft = "";
-        this.mode = "room";
+        this.mode = this.keepTyping && text ? "chat" : "room";
         this.draft = "";
         delete this.cursor.draft;
         this.scroll = 0;

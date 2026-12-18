@@ -4,7 +4,7 @@ Terminal voice and text chat over encrypted peer-to-peer connections. No account
 
 ## Windows x64 preview
 
-Download **paron.exe** from [GitHub Releases](https://github.com/jouni609/paron/releases) and double-click it. On first launch, Windows tar.exe extracts the runtime into `%LOCALAPPDATA%\Paron\versions`. Later launches reuse it. If tar.exe is unavailable, download **paron-0.1.0-alpha.5-win-x64.zip** and extract the whole folder.
+Download **paron.exe** from [GitHub Releases](https://github.com/jouni609/paron/releases) and double-click it. On first launch, Windows tar.exe extracts the runtime into `%LOCALAPPDATA%\Paron\versions`. Later launches reuse it. If tar.exe is unavailable, download **paron-0.1.0-alpha.7-win-x64.zip** and extract the whole folder.
 
 Compare `Get-FileHash .\paron.exe` with the matching line in **SHA256SUMS.txt**. The unsigned portable preview includes Node, PortAudio, Opus WASM and the Windows native modules. It targets Windows 10 and 11 x64. Windows Terminal is recommended. You can also launch from PowerShell or CMD.
 
@@ -16,13 +16,15 @@ Compare `Get-FileHash .\paron.exe` with the matching line in **SHA256SUMS.txt**.
 4. Press **I** then **C** to copy an invite. Your friend pastes it into the lobby room field and presses Enter.
 5. Press **M** when ready to speak. Every live join starts muted.
 
-Click a menu item or control to use it. Scroll over chat to read earlier messages and click the history heading to catch up. Click a speaker’s name to adjust their volume. **F6** toggles mouse capture for terminal text selection. Start with `paron.exe --no-mouse` to leave capture off.
+Point to a control to highlight it, then click to use it. Scroll over chat to read earlier messages and click the history heading to catch up. Click a speaker’s name to adjust their volume. **F6** toggles mouse capture for terminal text selection. Start with `paron.exe --no-mouse` to leave capture off.
 
 Subsequent launches open the lobby. Type directly into the prompt, use the arrows and Enter to choose an action, or press Tab to edit your name. Use **F5** to change devices or enable voice after skipping setup. Use `paron.exe --no-audio` for text only and `paron.exe --demo` for an offline preview.
 
 | Control             | Action                                                            |
 | ------------------- | ----------------------------------------------------------------- |
 | Enter / Esc         | Compose or send / close a panel or leave a room                   |
+| Ctrl+F or /find     | Search chat by message or name. Enter jumps to a result           |
+| Ctrl+T or /chat     | Toggle continuous typing after sending                            |
 | @ then Tab          | Insert a participant’s name in a draft                            |
 | PgUp / PgDn / End   | Read history or jump to the latest messages                       |
 | M / D / V           | Toggle mic / incoming sound / speaker levels                      |
@@ -40,6 +42,10 @@ Subsequent launches open the lobby. Type directly into the prompt, use the arrow
 Hyperswarm uses distributed discovery and encrypted peer connections. Each participant sends audio directly to peers. Network addresses can be visible and display names are unverified. Anyone with the same room name or invite can find the room. Prefer random rooms and share invites privately. The invite checksum detects typing errors.
 
 Preferences and saved invites are stored in plain text under `~/.paron`. The local mic test stays in memory. When enabled in a voice room, global controls check F8, F9 and F10 even with another app focused. Other applications may also respond. Network restrictions can prevent connections. After a device disconnect, manual reselection may be necessary.
+
+## Pear distribution
+
+You can also install a Windows preview from a publisher’s `pear://` link with `pear install`. See [installing and publishing through Pear](docs/pear.md) for verification, dry runs, seeding and manual updates. Room invitations still open inside Paron.
 
 ## Development
 

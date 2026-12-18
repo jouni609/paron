@@ -24,6 +24,40 @@ function makeSource(seed) {
   };
 }
 
+// Cross-correlate a known signal with the decoded output, independently
+// of capture framing, playout buffering and operating system timers.
+function codecDelay(rate) {
+  const source = makeSource(31);
+  const decoder = Codec.createDecoder();
+  try {
+    source.codec.encoder.setBitrate(rate);
+    const input = Buffer.concat(
+      Array.from({ length: 10 }, () => source.frame(22000)),
+    );
+    const packets = source.codec.encodeChunks(input);
+    const output = Buffer.concat(
+      packets.map(({ buffer }) => decoder.decode(buffer)),
+    );
+    let lag = 0;
+    let best = -Infinity;
+    for (let shift = 0; shift < 960; shift++) {
+      let dot = 0;
+      for (let i = 0; i < input.length - 1920; i += 8) {
+        dot += input.readInt16LE(i) * output.readInt16LE(i + 2 * shift);
+      }
+      if (dot > best) {
+        best = dot;
+        lag = shift;
+      }
+    }
+    assert.equal(lag, 120, "unexpected low-delay Opus alignment");
+    return { kbps: rate / 1000, lagSamples: lag, codecDelayMs: lag / 48 };
+  } finally {
+    decoder.destroy();
+    source.codec.destroy();
+  }
+}
+
 function playback(count, blocked = false) {
   let now = 0;
   const audio = new Audio({ clock: { now: () => now } });
@@ -97,5 +131,6 @@ function gate() {
 console.log(
   "PCM submitted to a mock sink. Durations exclude device and network latency.",
 );
+console.table([24000, 48000, 96000].map(codecDelay));
 console.table([playback(1), playback(2), playback(4), playback(1, true)]);
 gate();

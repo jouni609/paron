@@ -1,9 +1,36 @@
-const { fit, wrap, cells } = require("./screen");
+const { fit, wrap, cells, clean, palette: colors } = require("./screen");
 
-function history(ui, app, width, height, spacious) {
+// Map a match back to the row containing its first letter, including
+// phrases that straddle a soft wrap or a long word.
+function matchRow(msg, query) {
+  const offset = msg.lines.length - msg.body.length;
+  const term = query.trim().toLowerCase();
+  if (clean(msg.name).toLowerCase().includes(term)) return offset ? 1 : 0;
+  const compact = (text) => text.toLowerCase().replace(/\s/g, "");
+  let at = compact(msg.body.join("")).indexOf(compact(term));
+  for (let i = 0; i < msg.body.length; i++) {
+    at -= compact(msg.body[i]).length;
+    if (at < 0) return offset + i;
+  }
+  return offset;
+}
+
+function highlightMessage(msg, theme, depth) {
+  const p = colors(theme, depth);
+  const first = msg.lines.length > msg.body.length ? 1 : 0;
+  return msg.lines.map((line, i) => {
+    if (i < first) return line;
+    const shade = depth >= 4 ? line.replaceAll(p(0, true), p(1, true)) : line;
+    return shade.replace(" ", p(5) + "▌" + p(2));
+  });
+}
+
+function history(ui, app, width, height, spacious, current) {
   const { part } = ui;
   const s = app.session;
   const items = [];
+  const finding = app.mode === "find";
+  let focus = -1;
   const cacheKey = [width, app.theme, ui.depth, spacious].join("/");
   let anchor,
     seen = 0;
@@ -11,19 +38,21 @@ function history(ui, app, width, height, spacious) {
     if (msg.cacheKey !== cacheKey) {
       const name = fit(msg.name, Math.min(22, Math.floor(width / 3))).trimEnd();
       const n = cells(name);
-      const mine = msg.name === s.name;
+      const mine = msg.mine;
       if (spacious && name) {
+        msg.body = wrap(msg.text, width - 6, true);
         msg.lines = [
           part("", width),
-          part("  " + name, n + 2, mine ? 5 : 4) +
-            part("   " + msg.time, width - n - 2, 3),
-          ...wrap(msg.text, width - 4, true).map((t) => part("  " + t, width)),
+          part("  " + (mine ? "❯ " : "● ") + name, n + 4, mine ? 5 : 4) +
+            part("   " + msg.time, width - n - 4, 3),
+          ...msg.body.map((t) => part("    " + t, width)),
         ];
       } else {
         const stamp = width < 44 ? "  " : "  " + msg.time + "  ";
         const author = name ? name + "  " : "";
         const indent = stamp.length + cells(author);
-        msg.lines = wrap(msg.text, width - indent - 1, true).map(
+        msg.body = wrap(msg.text, width - indent - 1, true);
+        msg.lines = msg.body.map(
           (text, i) =>
             part(i ? "" : stamp, stamp.length, 3) +
             part(i ? "" : author, cells(author), mine ? 5 : 4) +
@@ -32,7 +61,12 @@ function history(ui, app, width, height, spacious) {
       }
       msg.cacheKey = cacheKey;
     }
-    items.push(...msg.lines);
+    if (msg === current) {
+      focus = items.length + matchRow(msg, app.findText);
+    }
+    if (finding && msg === current) {
+      items.push(...highlightMessage(msg, app.theme, ui.depth));
+    } else items.push(...msg.lines);
     if (msg === app.historyTail) anchor = items.length;
     else if (anchor !== undefined && msg.name) seen++;
   }
@@ -45,7 +79,16 @@ function history(ui, app, width, height, spacious) {
   app.chatHeight = height;
   app.scroll = Math.min(app.scroll, Math.max(0, items.length - height));
   if (!app.scroll) app.unread = 0;
-  const end = items.length - app.scroll;
+  const jump = Math.max(
+    0,
+    Math.min(
+      items.length - height,
+      items.length - focus - 1 - Math.floor(height / 2),
+    ),
+  );
+  if (app.jumpTo && focus >= 0) app.scroll = jump;
+  app.jumpTo = null;
+  const end = items.length - (finding && focus >= 0 ? jump : app.scroll);
   return items.slice(Math.max(0, end - height), end);
 }
 
@@ -54,7 +97,8 @@ function roomView(ui, app, bottom, status, title) {
   const s = app.session;
   const compact = app.compact && app.mode === "room";
   const wide = !compact && w >= 74;
-  const palette = app.mode === "commands";
+  const finding = app.mode === "find";
+  const palette = app.mode === "commands" || finding;
   const side = wide ? Math.min(31, Math.floor(w * 0.31)) : w;
   const cw = wide ? w - side : w;
   const spacious = wide && ui.h >= 20;
@@ -98,20 +142,29 @@ function roomView(ui, app, bottom, status, title) {
             ? "you"
             : "";
     const tint = m.isMuted ? 3 : live ? 4 : 3;
+    const bg = live ? 1 : 0;
     return (
       edge +
-      part(live ? "  ▂▆▃ " : m.isMuted ? "   ×  " : "   ○  ", 6, tint) +
-      part(m.name, size - 13, live ? 4 : m.isSelf ? 5 : 2) +
-      part(label, 7, tint)
+      part(live ? "  ▂▆▃ " : m.isMuted ? "   ×  " : "   ○  ", 6, tint, bg) +
+      part(m.name, size - 13, live ? 4 : m.isSelf ? 5 : 2, bg) +
+      part(label, 7, tint, bg)
     );
   };
-  paired(
+  const signal = "● " + status;
+  const tools =
+    !palette && w >= 74
+      ? (controls && w >= 88 ? "I Invite    " : "") + "Ctrl+F Find    "
+      : "";
+  const logo = w >= 54 ? "  ▂▅█▃   " : "  ";
+  const left = w - 2 - cells(signal) - tools.length;
+  row(
     0,
-    (w >= 54 ? "▂▅█▃   " : "") + title,
-    "● " + status,
-    2,
-    status === "Connected" ? 4 : 3,
+    part(logo, cells(logo), 5),
+    part(title, left - cells(logo)),
+    part(tools, tools.length, 3),
+    part(signal, cells(signal) + 2, status === "Connected" ? 4 : 3),
   );
+  ui.links(0, left, tools, { "I Invite": "i", "Ctrl+F Find": "find" });
   if (bottom < 4) return;
   rule(1);
   const mic = audio ? (controls ? "M  " : "") + "Mic " + s.micLabel : s.mic;
@@ -129,7 +182,14 @@ function roomView(ui, app, bottom, status, title) {
           : app.canChooseDevices
             ? "F5 Devices"
             : "";
-  const actions = app.options.mouse === false ? "F6  Mouse off" : info;
+  const typing = app.mode === "chat" && !s.keys;
+  const actions = typing
+    ? app.keepTyping
+      ? "Ctrl+T  Keep typing ✓"
+      : "Ctrl+T  Keep typing"
+    : app.options.mouse === false
+      ? "F6  Mouse off"
+      : info;
   const end = w >= 58 && actions ? actions.length + 2 : 0;
   const settings = controls && w >= 70 ? "S  Settings" : "";
   row(
@@ -137,8 +197,20 @@ function roomView(ui, app, bottom, status, title) {
     part("  " + mic, 19, s.mic === "On" ? 4 : audio ? 6 : 3),
     part(sound, 17, s.deaf ? 6 : 3),
     part(settings, w - 36 - end, 3),
-    part(actions, end, 3),
+    part(actions, end, typing && app.keepTyping ? 5 : 3),
   );
+  if (typing && end) ui.click(bottom - 1, w - end, actions.length, "typing");
+  const results = finding ? app.results : null;
+  if (finding) {
+    const { matches, index } = results;
+    const count = !app.findText.trim()
+      ? ""
+      : matches.length
+        ? index + 1 + " / " + matches.length
+        : "No matches";
+    paired(bottom - 1, "Find in chat", count, 5, matches.length ? 4 : 3);
+    ui.wheel(2, bottom - 2, 0, w, ui.navigate);
+  }
   if (!palette && audio) {
     ui.click(bottom - 1, 2, cells(mic), () => {
       s.mute();
@@ -184,7 +256,14 @@ function roomView(ui, app, bottom, status, title) {
   const top = wide ? 2 : 3 + count - (small ? 1 : 0);
   const chatHeight = bottom - 2 - top;
   if (chatHeight < 1) return;
-  const messages = history(ui, app, cw, chatHeight, spacious);
+  const messages = history(
+    ui,
+    app,
+    cw,
+    chatHeight,
+    spacious,
+    finding ? results.current : app.jumpTo,
+  );
   if (!s.canSend && s.code && !s.demo && !app.scroll && !palette) {
     messages.push(part("  I  Invite a friend  →  C  Copy", cw, 5));
     if (messages.length > chatHeight) messages.shift();
@@ -195,17 +274,21 @@ function roomView(ui, app, bottom, status, title) {
       app.paint();
     });
   }
-  const label = app.scroll
-    ? "↑ History" + (app.unread ? " · " + app.unread + " new" : "") + "   End ↓"
-    : "Chat";
+  const label =
+    app.scroll && !finding
+      ? "↑ History" +
+        (app.unread ? " · " + app.unread + " new" : "") +
+        "   End ↓"
+      : "Chat";
   if (!small) {
     row(
       top,
       part("  " + label, cw, app.scroll ? 5 : 3),
       wide ? edge + part(heading, size, 3) : "",
     );
-  } else if (app.scroll) {
-    row(2, part(heading + "  ↑ " + app.unread + " new  End ↓", w, 5));
+  } else if (app.scroll && !finding) {
+    const news = app.unread ? app.unread + " new" : "History";
+    row(2, part(heading + "  ↑ " + news + "  End ↓", w, 5));
   }
   if (app.scroll && !palette) {
     ui.click(
