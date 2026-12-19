@@ -55,6 +55,7 @@ function listen(input, output, key, resize, options = {}) {
         k: "palette",
         f: "find",
         t: "typing",
+        s: "stash",
         u: "clear",
         w: "word",
         a: "home",

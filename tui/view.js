@@ -12,6 +12,7 @@ const {
   suffix,
 } = require("./screen");
 const { roomView } = require("./room-view");
+const { helpView } = require("./help");
 const { targets } = require("./mouse");
 
 const wordmark = [
@@ -46,7 +47,8 @@ function prompt(ui, app) {
   const commands = mode === "commands";
   const finding = mode === "find";
   const selected = mode === "lobby" && app.lobbyIndex !== -1;
-  const active = mode !== "room" && !selected;
+  const browsing = mode === "messages";
+  const active = mode !== "room" && !selected && !browsing;
   const key = finding
     ? "findText"
     : commands
@@ -65,7 +67,9 @@ function prompt(ui, app) {
       : s
         ? active
           ? "Write a message  ·  @ people"
-          : "Press Enter to chat"
+          : browsing
+            ? "R to reply to a message"
+            : "Press Enter to chat"
         : app.focus
           ? "Room name or invite link"
           : "Display name";
@@ -81,12 +85,18 @@ function prompt(ui, app) {
   const y = h - 3 - input.rows.length - reserved;
   const border = (line, first) => {
     const tint = active ? 5 : 7;
+    const saved = first && app.stashed && !commands && !finding;
+    const tag = saved ? " ◆ Draft saved " : "";
     row(
       line,
       part(" " + (first ? "╭─" : "╰─"), 3, tint),
-      part("─".repeat(w - 6), w - 6, 7),
+      part("─".repeat(w - 6 - cells(tag)), w - 6 - cells(tag), 7),
+      ...(saved ? [part(tag, cells(tag), 5)] : []),
       part((first ? "─╮" : "─╯") + " ", 3, tint),
     );
+    if (saved && !browsing && !app.draft) {
+      ui.click(line, w - 3 - cells(tag), cells(tag), "stash");
+    }
   };
   border(y, true);
   const inputRow = (line, ...chunks) =>
@@ -101,7 +111,10 @@ function prompt(ui, app) {
       ui.click(y + i + 1, 0, w, (col) => {
         if (app[key] !== value) return;
         app.lobbyIndex = -1;
-        if (mode === "room") app.mode = "chat";
+        if (mode === "room" || browsing) {
+          app.selectedMessage = null;
+          app.mode = "chat";
+        }
         app.cursor[key] = cursorAt(input, i, Math.max(0, col - 5));
         app.error = "";
         app.paint();
@@ -109,7 +122,15 @@ function prompt(ui, app) {
     }
     const prefix = i ? "   " : commands ? " ❯/" : finding ? " ? " : " ❯ ";
     const cmd = commands && value ? app.commands[app.choice]?.[0] : null;
-    if (cmd?.startsWith(value.toLowerCase()) && cmd.length > value.length) {
+    if (browsing && (app.error || app.copyNotice)) {
+      inputRow(
+        y + i + 1,
+        part("  " + (app.error || app.copyNotice), w - 4, app.error ? 6 : 4),
+      );
+    } else if (
+      cmd?.startsWith(value.toLowerCase()) &&
+      cmd.length > value.length
+    ) {
       ui.click(y + i + 1, 5, w - 5, "tab");
       inputRow(
         y + i + 1,
@@ -127,7 +148,20 @@ function prompt(ui, app) {
   });
   border(h - 2 - reserved, false);
   if (active) caret(y + 1 + input.y, 5 + input.x);
-  if (app.error) full(h - 1, app.error, 6);
+  if (browsing) {
+    const text =
+      w >= 53
+        ? "↑↓ Select    R Reply    Y Copy    Esc Back"
+        : "↑↓  R Reply  Y Copy  Esc Back";
+    full(h - 1, text, 3);
+    ui.links(h - 1, 2, text, {
+      "↑": "up",
+      "↓": "down",
+      "R Reply": "r",
+      "Y Copy": "y",
+      "Esc Back": "escape",
+    });
+  } else if (app.error) full(h - 1, app.error, 6);
   else if (finding) {
     const text =
       w >= 58
@@ -192,13 +226,21 @@ function prompt(ui, app) {
     ui.click(h - 1, 2, Math.min(cells(who), w - cells(hint) - 4), "tab");
     if (!app.focus && w >= 60) ui.click(h - 1, 18, 12, "clear");
   } else if (active) {
+    const stash = app.stashed
+      ? value
+        ? ""
+        : "Ctrl+S Restore"
+      : "Ctrl+S Stash";
     const info = app.mention
       ? "↑↓  Tab Insert  Esc Back"
       : !s.canSend
         ? "Waiting for peers   Esc Hold"
-        : w >= 72
-          ? "Enter Send    Esc Hold    ↑↓ History    Ctrl+K Commands"
-          : "Enter Send   Esc Hold";
+        : w >= 82
+          ? "Enter Send   Esc Hold   ↑↓ History   Ctrl+K Commands" +
+            (stash ? "   " + stash : "")
+          : w >= 50 && stash
+            ? "Enter Send   Esc Hold   " + stash
+            : "Enter Send   Esc Hold";
     paired(
       h - 1,
       info,
@@ -213,6 +255,8 @@ function prompt(ui, app) {
       "↑": "up",
       "↓": "down",
       "Ctrl+K Commands": "palette",
+      "Ctrl+S Stash": "stash",
+      "Ctrl+S Restore": "stash",
       "Tab Insert": "tab",
     });
   } else {
@@ -228,7 +272,7 @@ function prompt(ui, app) {
         : narrow
           ? "/ Commands"
           : w >= 88
-            ? "/ Commands    ? Keys"
+            ? "/ Commands    B Messages    R Reply    ? Keys"
             : "/ Commands    I Invite    ? Keys";
     const right = narrow
       ? s.demo
@@ -238,6 +282,8 @@ function prompt(ui, app) {
     paired(h - 1, left, right, 3, 3);
     ui.links(h - 1, 2, left, {
       "/ Commands": "palette",
+      "B Messages": "b",
+      "R Reply": "r",
       "I Invite": "i",
       "? Keys": "?",
       "Enter Resume": "return",
@@ -443,7 +489,7 @@ function panel(ui, app, status) {
   paired(
     0,
     "▂▅█  " + titles[mode],
-    fit(detail, Math.max(8, w - 26)).trimEnd(),
+    fit(detail, w - 11 - cells(titles[mode])).trimEnd(),
     5,
   );
   rule(1);
@@ -592,35 +638,7 @@ function panel(ui, app, status) {
       "C Copy invite": "c",
     });
   } else if (mode === "help") {
-    const rows = [
-      ["Chat", "Enter / Space"],
-      ["Commands", "/  Ctrl+K"],
-      ...(h >= 15 ? [["Find / Keep typing", "Ctrl+F  Ctrl+T"]] : []),
-      ...(["Muted", "On"].includes(s.mic)
-        ? [["Mic / Sound / Levels", "M  D  V"]]
-        : []),
-      [s.demo ? "Invite" : "Invite / Save", s.demo ? "I" : "I  F"],
-      ["Settings / Compact", "S  C"],
-      ["History / Latest", "PgUp PgDn End"],
-      ["People", "↑ ↓"],
-      ...(s.demo
-        ? [["Demo speaker", "P"]]
-        : app.canChooseDevices
-          ? [["Devices", "F5"]]
-          : []),
-      ["Leave / Quit", "Esc  Q"],
-    ];
-    rows.forEach(([a, b], i) => paired(i + 2, a, b, 2, 5));
-    if (h >= 15) {
-      paired(
-        h - 3,
-        "Mouse " + (app.options.mouse === false ? "off" : "on"),
-        "F6",
-        3,
-        5,
-      );
-    }
-    footer("Esc Back");
+    helpView(ui, app, option, footer);
   } else if (mode === "network") {
     const peers = s.room.networkStats();
     const index = Math.min(app.networkIndex, peers.length - 1);
@@ -738,6 +756,7 @@ function render(app, cols, rows, depth = 24) {
     "lobby",
     "welcome",
     "room",
+    "messages",
     "chat",
     "commands",
     "find",

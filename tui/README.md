@@ -12,6 +12,7 @@ Hovering over a clickable action highlights it in color terminals that report mo
 - Click a lobby action, favorite, command, device or name suggestion to select it. Click inside the input field to position the cursor.
 - Click Mic or Sound to toggle it, including while composing. Click another participant to open their local volume control, then click the level bar. The left end mutes, the midpoint is 100% and the right end is 200%.
 - Roll the wheel over chat to scroll up to three lines at a time. Click the history heading to return to the newest messages. Scrolling over a long participant list moves that list independently.
+- Click a message to select it, then use the wheel to select another message. Click **R Reply** to start a public reply or **Y Copy** to copy just the message text.
 - Click the arrows in Settings to adjust a value. Click the invite link to copy it. Use the footer actions to send a message, close a panel or leave a room.
 
 ## Lobby
@@ -69,9 +70,12 @@ cmake --build out/keys
 | I           | Reveal the invite for manual copying                                 |
 | S           | Select theme or voice threshold with Up/Down, adjust with Left/Right |
 | Up / Down   | Scroll participants                                                  |
+| B           | Browse messages with Up/Down. Esc returns, End jumps to the latest   |
+| R / Y       | Reply to the selected sender / copy the selected message             |
+| Ctrl+S      | Set a draft aside or restore it in an empty editor                   |
 | PgUp / PgDn | Scroll messages. End jumps to the latest                             |
 | P           | Cycle between two speakers and silence in the demo                   |
-| ?           | Show keys                                                            |
+| ?           | Search shortcuts and expand details with Enter                       |
 | Q           | Leave and exit                                                       |
 | Ctrl+C      | Exit from any view                                                   |
 
@@ -81,6 +85,12 @@ same menu while writing and restores the cursor after the action. Use
 `//` to begin a message with a literal slash.
 
 Ctrl+K accepts abbreviations such as `stng` for Settings when there is no direct match. You can paste a search term. Home and End select the first and last results. PgUp and PgDn move one page.
+
+Press **B** or run **/messages** to select a message. Up and Down skip room notices. Home selects the oldest message. PgUp and PgDn read a long selection. **Y** copies the selected text. **R** or Enter starts a reply to the selected person. From the room, **R** or **/reply** addresses the last person other than you who sent a message. A reply is ordinary chat text starting with @name. Everyone in the room can read it.
+
+**Ctrl+S** or **/stash** sets one draft aside in memory. Starting a reply with a draft does this automatically. Send a quick message to restore the draft and cursor. If you change your mind, clear the editor with Ctrl+U and press Ctrl+S or click **Draft saved**. A failed send keeps both texts. Leaving clears both.
+
+Press **?** in the room or run **/help** to search shortcut keys, actions and descriptions. Use the arrows or wheel to select a match. Enter or a click opens its explanation. Esc folds the explanation, clears a filter, then returns to the previous view.
 
 Press **Ctrl+F** or run **/find** to search the current room’s in-memory history by message or name. The newest match appears first. Up moves to older matches and Down to newer ones. The mouse wheel also moves between results. Enter jumps to a match. Esc restores your previous reading position. Both preserve your draft.
 
@@ -159,7 +169,9 @@ Press **M** in the room to unmute. The local recording test is limited to
 the lobby and standalone tool. Demo and text-only sessions do not open devices.
 Device removal during calls still requires manual reselection.
 
-Use **/network** in a live room, including text-only mode. Up and Down
+The connection line shows RTT for one peer or the maximum measured RTT across peers. Missing measurements are skipped, with `--` when none are available. Voice sessions also show the configured outgoing Opus bitrate and, when space permits, the voice route. **Mixed routes** means some peers use datagrams and others use streams. The demo has no network measurements.
+
+Click the RTT line or use **/network** in a live room, including text-only mode. Up and Down
 select a peer. Tab switches between network and audio statistics when
 audio is available. Esc returns to the previous view, preserving your draft.
 

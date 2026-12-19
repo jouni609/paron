@@ -140,6 +140,7 @@ test("responsive layouts stay within terminal bounds in every color mode", async
   for (const mode of [
     "room",
     "chat",
+    "messages",
     "commands",
     "find",
     "settings",
@@ -301,5 +302,163 @@ test("narrow history shows a new message count only when there is one", async (t
   t.absent(draw().includes("0 new"));
   a.session.log("Peer", "incoming");
   t.ok(draw().includes("↑ 1 new  End ↓"));
+  await a.leave();
+});
+
+test("message selection skips notices and stays on the same sender until eviction", async (t) => {
+  const a = create({ target: "Test" });
+  await a.join();
+  const s = a.session;
+  const draw = () => render(a, 38, 13, 1).join("\n");
+  s.log("", "notice");
+  s.log("Jussi", "hello");
+  a.key("b");
+  a.key("up");
+  const selected = a.selectedMessage;
+  t.is(selected.name, "Aino");
+  t.ok(draw().includes("▌ Aino"));
+  s.log("Other", "hello");
+  t.ok(draw().includes("▌ Aino"));
+  let copied;
+  a.copyText = (text, cb) => {
+    copied = text;
+    cb(true);
+  };
+  a.key("y");
+  t.is(copied, selected.text);
+  t.ok(draw().includes("Message copied"));
+  for (let i = 0; i < 160; i++) s.log("New", "other");
+  a.key("r");
+  t.is(a.mode, "messages");
+  t.is(a.draft, "");
+  a.key("down");
+  a.key("r");
+  t.is(a.draft, "@New ");
+  await a.leave();
+});
+
+test("browse long messages across pages and terminal sizes without changing the draft", async (t) => {
+  const a = create({ target: "Test" });
+  await a.join();
+  a.session.log("Aino", "first " + "words ".repeat(65) + "last");
+  for (const key of [
+    "return",
+    "b",
+    "r",
+    "y",
+    "?",
+    "palette",
+    ..."messages",
+    "return",
+  ]) {
+    a.key(key);
+  }
+  const draw = (w = 38, h = 13) => render(a, w, h, 1).join("\n");
+  t.ok(draw().includes("first"));
+  for (let i = 0; i < 30; i++) {
+    a.key("pagedown");
+    draw();
+  }
+  t.ok(draw().includes("last"));
+  t.ok(draw(100, 30).includes("first"));
+  a.key("escape");
+  t.is(a.mode, "chat");
+  t.is(a.draft, "bry?");
+  await a.leave();
+});
+
+test("quick reply parks a Unicode draft and restores it only after a successful send", async (t) => {
+  const a = create({ target: "Test" });
+  await a.join();
+  const s = a.session;
+  s.log("Guest", "own", true);
+  for (const k of ["return", { paste: "a🚀b" }, "left", "escape", "r"]) {
+    a.key(k);
+  }
+  t.is(a.draft, "@Aino ");
+  t.ok(render(a, 38, 13, 1).join("").includes("Draft saved"));
+  a.key({ paste: "ok" });
+  a.key("stash");
+  t.is(a.stashed.text, "a🚀b");
+  s.demo = false;
+  s.status = "Joined";
+  s.people.length = 1;
+  a.key("return");
+  t.is(a.draft, "@Aino ok");
+  t.is(a.stashed.text, "a🚀b");
+  s.people.push({ name: "Aino", peerId: 1 });
+  a.key("return");
+  t.is(s.history.at(-1).text, "@Aino ok");
+  t.is(a.mode, "chat");
+  t.absent(a.stashed);
+  a.key("!");
+  t.is(a.draft, "a🚀!b");
+  t.alike(a.sent, ["@Aino ok"]);
+  await a.leave();
+});
+
+test("stash is room-local and independent of sent message recall", async (t) => {
+  const a = create({ target: "Test" });
+  await a.join();
+  for (const k of [
+    "return",
+    "a",
+    "return",
+    "return",
+    "x",
+    "stash",
+    "up",
+    "down",
+  ]) {
+    a.key(k);
+  }
+  t.is(a.draft, "");
+  t.is(a.stashed.text, "x");
+  for (const k of ["/", ..."stash", "return"]) a.key(k);
+  t.is(a.draft, "x");
+  a.key("stash");
+  a.key("escape");
+  await a.leave();
+  t.absent(a.stashed);
+  a.target = "Next";
+  await a.join();
+  a.key("stash");
+  t.is(a.draft, "");
+  await a.leave();
+});
+
+test("help filters by keys and descriptions, folds, clears and resumes the editor", async (t) => {
+  const a = create({ target: "Test" });
+  await a.join();
+  const draw = () => render(a, 38, 13, 1).join("\n");
+  for (const k of [
+    "return",
+    "q",
+    "left",
+    "palette",
+    ..."help",
+    "return",
+    { paste: "CTRL+S aside" },
+  ]) {
+    a.key(k);
+  }
+  t.ok(draw().includes("Stash / restore"));
+  t.ok(draw().includes("1 / 1"));
+  a.key("return");
+  t.ok(draw().includes("Set one draft aside"));
+  a.key("escape");
+  t.ok(draw().includes("Esc Clear"));
+  a.key("escape");
+  a.key("end");
+  t.ok(draw().includes("Leave / Quit"));
+  a.key("m");
+  a.key("q");
+  t.ok(draw().includes("No match"));
+  t.is(a.session.mic, "On");
+  a.key("escape");
+  a.key("escape");
+  t.is(a.mode, "chat");
+  t.is(a.draft, "q");
+  t.is(a.cursor.draft, 0);
   await a.leave();
 });

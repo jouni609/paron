@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Browse chat with B or a click, copy a selected message with Y and start a public @reply with R.
+- Set a draft aside with Ctrl+S and restore it automatically after a successful send.
+- Search shortcut help with ? and open details with Enter.
+- Show measured RTT, Opus bitrate and voice routes in connected rooms. Click the status line to inspect peers.
+
 ## 0.1.0-alpha.7 · Windows preview
 
 - Add Pear preview packaging, dry-run checks and a reusable publish and seed workflow for the standalone Windows binary.

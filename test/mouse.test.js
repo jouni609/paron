@@ -290,6 +290,76 @@ test("chat search, wheel navigation and continuous typing can be used by mouse",
   await app.leave();
 });
 
+test("clicks on wrapped chat rows select the sender and keep the draft", async (t) => {
+  const app = make({ target: "Test" });
+  await app.join();
+  const draw = () => render(app, 46, 19, 1);
+  app.session.log("Noora", "words ".repeat(10) + "last");
+  app.key("return");
+  app.key({ paste: "Moro!" });
+  at(draw(), "last");
+  t.is(app.selectedMessage.name, "Noora");
+  at(draw(), "last", 0, -1);
+  t.is(app.selectedMessage.name, "Aino");
+  at(draw(), "R Reply");
+  t.is(app.draft, "@Aino ");
+  app.key("clear");
+  at(draw(), "Draft saved");
+  t.is(app.draft, "Moro!");
+  app.key("escape");
+  app.key("?");
+  at(draw(), "Quick reply");
+  t.ok(app.helpExpanded);
+  at(draw(), "Esc Fold");
+  at(draw(), "Esc Back");
+  t.is(app.mode, "room");
+  await app.leave();
+});
+
+test("live status reports measured peer RTT and opens network without losing the draft", async (t) => {
+  const app = make({ target: "Test" });
+  await app.join();
+  const s = app.session;
+  const draw = (w = 90) => render(app, w, 21, 1);
+  t.absent(draw()[1].includes("RTT"));
+  const peers = [
+    {
+      name: "Aino",
+      rtt: null,
+      transport: "Datagram",
+      jitter: null,
+      target: null,
+    },
+  ];
+  s.demo = false;
+  s.status = "Joined";
+  s.room = { networkStats: () => peers, leave() {} };
+  s.mic = "Text only";
+  t.ok(draw()[1].includes("RTT --"));
+  t.absent(draw()[1].includes("Opus"));
+  s.audio = { running: true, close() {} };
+  s.mic = "Muted";
+  peers.push({ rtt: 22, transport: "Stream" }, { rtt: 9, transport: "Stream" });
+  app.key("return");
+  app.key("x");
+  t.ok(draw(38)[1].includes("Max RTT 22 ms · Opus 48 kbps"));
+  t.ok(draw()[1].includes("Mixed routes"));
+  let paints = 0;
+  const original = app.paint;
+  app.paint = () => paints++;
+  peers[0].rtt = 42;
+  s.emit("network");
+  t.is(paints, 1);
+  app.paint = original;
+  at(draw(), "42 ms");
+  t.is(app.mode, "network");
+  t.ok(draw().join("").includes("Round trip"));
+  app.key("escape");
+  t.is(app.mode, "chat");
+  t.is(app.draft, "x");
+  await app.leave();
+});
+
 test("footer links count terminal cells before and inside wide labels", (t) => {
   const lines = [""];
   const keys = [];

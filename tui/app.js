@@ -2,6 +2,7 @@ const { Session, randomRoom } = require("./session");
 const { clean, names, filterText } = require("./screen");
 const rates = [24000, 48000, 96000];
 const { parseTarget, invite } = require("../lib/invite");
+const { helpKey } = require("./help");
 
 class App {
   constructor(options, paint, quit, save) {
@@ -83,8 +84,16 @@ class App {
   copyInvite() {
     const s = this.session;
     if (!s?.code || s.demo) return;
+    this.copyText(invite(s.code), (ok) => {
+      if (this.session !== s || this.mode !== "invite") return;
+      this.copyNotice = ok
+        ? "Invite copied"
+        : "Copy unavailable. Select manually.";
+      this.paint();
+    });
+  }
+  copyText(text, callback) {
     const { spawn } = require("node:child_process");
-    const text = invite(s.code);
     const commands =
       process.platform === "win32"
         ? [
@@ -114,11 +123,7 @@ class App {
     const done = (ok) => {
       if (finished) return;
       finished = true;
-      if (this.session !== s || this.mode !== "invite") return;
-      this.copyNotice = ok
-        ? "Invite copied"
-        : "Copy unavailable. Select manually.";
-      this.paint();
+      callback(ok);
     };
     const attempt = (index) => {
       if (index >= commands.length) return done(false);
@@ -139,11 +144,18 @@ class App {
         if (code === 0) done(true);
         else next();
       });
-      child.stdin.end(text);
+      child.stdin.end(
+        process.platform === "win32" ? Buffer.from(text, "utf16le") : text,
+      );
     };
     attempt(0);
   }
   resetComposer() {
+    this.stashed = null;
+    this.selectedMessage = this.visibleMessage = null;
+    this.helpQuery = "";
+    this.helpIndex = 0;
+    this.helpExpanded = false;
     this.sent = [];
     this.historyIndex = -1;
     this.savedDraft = this.draft = this.query = "";
@@ -156,6 +168,100 @@ class App {
     this.mentionIndex = 0;
     this.hideMentions = false;
     delete this.cursor.draft;
+  }
+  setDraft(text, cursor) {
+    this.historyIndex = -1;
+    this.savedDraft = "";
+    this.hideMentions = false;
+    this.mentionIndex = 0;
+    this.draft = text;
+    this.cursor.draft = cursor;
+  }
+  parkDraft() {
+    if (this.stashed) {
+      this.error = "Draft saved. Finish this one first.";
+      return false;
+    }
+    this.stashed = { text: this.draft, cursor: this.cursor.draft };
+    this.setDraft("");
+    return true;
+  }
+  restoreDraft() {
+    const { text, cursor } = this.stashed;
+    this.stashed = null;
+    this.setDraft(text, cursor);
+    this.mode = "chat";
+  }
+  stashDraft() {
+    if (this.draft) {
+      if (this.parkDraft()) this.mode = "chat";
+    } else if (this.stashed) this.restoreDraft();
+    else this.error = "Write a draft first";
+  }
+  selectMessage(message) {
+    const history = this.session.history;
+    const msg =
+      message ??
+      (this.scroll && history.includes(this.visibleMessage)
+        ? this.visibleMessage
+        : history.findLast((m) => m.name));
+    if (!msg || !history.includes(msg)) {
+      this.error = "No messages to select";
+    } else {
+      if (this.mode !== "messages") this.messageBack = this.mode;
+      this.mode = "messages";
+      this.selectedMessage = msg;
+      this.messageOffset = 0;
+      this.error = this.copyNotice = "";
+    }
+    this.paint();
+  }
+  reply(msg = this.session.history.findLast((m) => m.name && !m.mine)) {
+    const name = clean(msg?.name).trim();
+    if (!name || msg.mine) {
+      this.error = "Select another person's message";
+      return;
+    }
+    if (this.draft && !this.parkDraft()) return;
+    this.setDraft("@" + name + " ");
+    this.selectedMessage = null;
+    this.mode = "chat";
+  }
+  messageKey(k) {
+    const msg = this.selectedMessage;
+    const entries = this.session.history.filter((m) => m.name);
+    const index = entries.indexOf(msg);
+    if (k === "escape" || k === "b" || k === "end") {
+      this.mode = this.messageBack;
+      this.selectedMessage = null;
+      if (k === "end") this.scroll = 0;
+    } else if (k === "pageup" || k === "pagedown") {
+      const step = Math.max(1, (this.chatHeight || 1) - 1);
+      this.messageOffset = Math.max(
+        0,
+        this.messageOffset + (k === "pageup" ? -step : step),
+      );
+    } else if (k === "up" || k === "down" || k === "home") {
+      const next =
+        k === "home"
+          ? 0
+          : Math.max(
+              0,
+              Math.min(entries.length - 1, index + (k === "up" ? -1 : 1)),
+            );
+      this.selectedMessage = entries[next];
+      this.messageOffset = 0;
+    } else if (index < 0) this.error = "Message no longer in history";
+    else if (k === "r" || k === "return") this.reply(msg);
+    else if (k === "y") {
+      this.copyText(clean(msg.text), (ok) => {
+        if (this.mode !== "messages" || this.selectedMessage !== msg) return;
+        this.copyNotice = ok
+          ? "Message copied"
+          : "Copy unavailable. F6 to select.";
+        this.paint();
+      });
+    }
   }
   recall(direction) {
     if (this.historyIndex === -1) this.savedDraft = this.draft;
@@ -274,6 +380,13 @@ class App {
       ["compact", this.compact ? "Show chat" : "Hide chat"],
       ...(!s.demo && s.code ? [["favorite", "Toggle favorite"]] : []),
       ["find", "Find in chat", "Ctrl+F"],
+      ["messages", "Select a message", "B"],
+      ["reply", "Reply to latest sender", "R"],
+      [
+        "stash",
+        this.stashed ? "Restore saved draft" : "Set draft aside",
+        "Ctrl+S",
+      ],
       [
         "chat",
         this.keepTyping ? "Close after sending" : "Keep typing after send",
@@ -375,6 +488,9 @@ class App {
       if (!this.session) return this.lobbyAction(selected);
       this.mode = this.back;
       if (selected === "find") this.openFind();
+      else if (selected === "messages") this.selectMessage();
+      else if (selected === "reply") this.reply();
+      else if (selected === "stash") this.stashDraft();
       else if (selected === "chat") this.toggleTyping();
       else if (selected === "audio") this.openDevices();
       else if (selected === "favorite") this.toggleFavorite();
@@ -487,7 +603,16 @@ class App {
     this.onNetwork = () => {
       if (
         this.session === s &&
-        (this.mode === "network" || this.mode === "stats")
+        !this.picker &&
+        [
+          "network",
+          "stats",
+          "room",
+          "chat",
+          "messages",
+          "find",
+          "commands",
+        ].includes(this.mode)
       ) {
         this.paint();
       }
@@ -593,6 +718,10 @@ class App {
       if (k === "interrupt") return this.quit();
       return this.picker.key(k);
     }
+    if (this.mode === "help" && k !== "interrupt") {
+      helpKey(this, k);
+      return this.paint();
+    }
     if (typeof k === "object") {
       const text = clean(k.paste.replace(/[\r\n\t]+/g, " ")).trim();
       if (!text) return;
@@ -651,7 +780,11 @@ class App {
       this.lobbyIndex = -1;
       return this.openDevices();
     }
-    if (s && k === "typing" && ["room", "chat"].includes(this.mode)) {
+    if (this.mode === "messages") {
+      this.messageKey(cmd);
+    } else if (s && k === "stash" && ["room", "chat"].includes(this.mode)) {
+      this.stashDraft();
+    } else if (s && k === "typing" && ["room", "chat"].includes(this.mode)) {
       this.toggleTyping();
     } else if (this.mode === "find") {
       this.findKey(k);
@@ -832,11 +965,11 @@ class App {
           this.sent.unshift(text);
           if (this.sent.length > 32) this.sent.pop();
         }
-        this.historyIndex = -1;
-        this.savedDraft = "";
-        this.mode = this.keepTyping && text ? "chat" : "room";
-        this.draft = "";
-        delete this.cursor.draft;
+        if (text && this.stashed) this.restoreDraft();
+        else {
+          this.mode = this.keepTyping && text ? "chat" : "room";
+          this.setDraft("");
+        }
         this.scroll = 0;
       } else this.edit("draft", k, 512);
     } else if (this.mode !== "room") {
@@ -849,6 +982,8 @@ class App {
       if (cmd === "s") this.mode = "settings";
       if (cmd === "i") this.mode = "invite";
       if (cmd === "?") this.mode = "help";
+      if (cmd === "b") return this.selectMessage();
+      if (cmd === "r") this.reply();
       if (cmd === "m") s.mute();
       if (cmd === "d") s.toggleSound();
       if (cmd === "v") this.mode = "volume";

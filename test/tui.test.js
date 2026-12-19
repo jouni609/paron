@@ -100,6 +100,14 @@ test("TUI text sessions exchange chat on local DHT", async (t) => {
   a.send("Hei");
   await received;
   t.is(b.history.at(-1).text, "Hei");
+  const app = demo();
+  app.session = b;
+  app.mode = "room";
+  t.ok(render(app, 80, 24, 1)[1].includes("RTT "));
+  const reply = once(a.room, "chat", abort);
+  for (const k of ["b", "r", "m", "o", "i", "return"]) app.key(k);
+  await reply;
+  t.is(a.history.at(-1).text, "@A moi");
 });
 test("edit inside a draft and leave without carrying it to another room", async (t) => {
   const a = demo();
@@ -245,10 +253,10 @@ test("Node terminal routes bracketed paste once and restores input", (t) => {
       (k) => actions.push(k),
       () => {},
     );
-    input.write("\x1b[200~m\r\nq\x1b[201~\x0b");
+    input.write("\x1b[200~m\r\nq\x1b[201~\x0b\x13");
     input.emit("keypress", "\x1b", { name: "escape", meta: true });
     stop();
-    t.alike(actions, [{ paste: "m\r\nq" }, "palette", "escape"]);
+    t.alike(actions, [{ paste: "m\r\nq" }, "palette", "stash", "escape"]);
     t.is(input.isRaw, false);
   } finally {
     input.destroy();

@@ -4,6 +4,9 @@ Choose a name, select each device with Enter and arrows. Use headphones.
 Enter on Test audio records three seconds locally. T saves. Esc skips audio.
 B compares the same recording in PCM and Opus.
 Use /network in a room to check the voice route and repaired packets.
+Click RTT to open peer statistics. Press ? to search shortcuts and Enter for details.
+B or click selects chat messages. Use arrows to browse, Y to copy and R for a public @reply.
+Ctrl+S sets one draft aside. Send a quick message or press Ctrl+S in an empty editor to restore it.
 Point to highlight a control and click to use it. Scroll chat with the mouse wheel.
 Ctrl+F finds messages and names. Ctrl+T keeps chat open after sending.
 F6 toggles mouse capture. Use --no-mouse to start with it off.
