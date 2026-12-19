@@ -18,6 +18,7 @@ const { values } = parseArgs({
     name: { type: "string", short: "n" },
     join: { type: "string", short: "j" },
     "no-audio": { type: "boolean" },
+    mono: { type: "boolean" },
     "no-mouse": { type: "boolean" },
     theme: { type: "string" },
   },
@@ -110,6 +111,7 @@ const app = new App(
     demo: !!values.demo,
     mouse: !values["no-mouse"],
     textOnly: values["no-audio"],
+    mono: !!values.mono,
     skipAudio: settings.skipAudio === true,
     setup:
       !values.demo &&

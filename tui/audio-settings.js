@@ -31,7 +31,7 @@ class AudioSettings {
     this.Engine = Engine;
     this.paint = paint;
     this.quit = quit;
-    this.focus = 0;
+    this.focus = options.onPlayback ? 1 : 0;
     this.options = options;
     this.store = options.store ?? (Engine === Audio ? devices.store() : null);
     this.raw = false;
@@ -42,6 +42,18 @@ class AudioSettings {
     try {
       const saved = this.store?.read();
       if (saved) {
+        if (options.onPlayback) {
+          const matches = this.lists[1].filter(
+            (d) =>
+              d.name === saved.output?.name &&
+              d.hostAPIName === saved.output.hostAPIName,
+          );
+          if (matches.length === 1) {
+            this.selected[1] = matches[0];
+            this.index = this.lists[1].indexOf(matches[0]);
+          }
+          return;
+        }
         const ids = devices.resolve(this.devices, saved);
         this.selected = this.lists.map((list, i) =>
           list.find((d) => d.id === ids[i]),
@@ -57,7 +69,9 @@ class AudioSettings {
     this.selected = this.lists.map((list, i) =>
       list.find((d) => same(d, this.selected[i])),
     );
-    this.index = null;
+    this.index = this.options.onPlayback
+      ? Math.max(0, this.lists[1].indexOf(this.selected[1]))
+      : null;
     this.filter = null;
     this.message = this.lists.some((list) => !list.length)
       ? "Devices missing. R to refresh or Esc to go back."
@@ -123,6 +137,8 @@ class AudioSettings {
     if (k === "r" || k === "R") this.refresh();
     else if (this.index !== null) {
       const list = this.matches;
+      if (k === "escape" && this.options.onPlayback) return this.quit();
+      if (!list.length) return;
       if (k === "escape") this.index = null;
       else if (k === "up" || k === "down") {
         this.index =
@@ -130,6 +146,9 @@ class AudioSettings {
       } else if (k === "home") this.index = 0;
       else if (k === "end") this.index = list.length - 1;
       else if (k === "return" || k === " ") {
+        if (this.options.onPlayback) {
+          return this.options.onPlayback(list[this.index]);
+        }
         this.selected[this.focus] = list[this.index];
         this.filter = null;
         this.index = null;
@@ -378,6 +397,7 @@ class AudioSettings {
         "↓": "down",
         "/ Find": "/",
         "Enter Use": "return",
+        "Enter Start": "return",
         "Enter OK": "return",
         "Esc Clear": "escape",
         "Esc ←": "escape",
@@ -395,11 +415,13 @@ class AudioSettings {
     if (!this.audio && !this.busy) wheel(0, h, 0, w, navigate);
     row(
       0,
-      this.options.live
-        ? "Audio devices"
-        : this.options.setup
-          ? "Audio setup"
-          : "Audio devices & mic test",
+      this.options.onPlayback
+        ? "Network test · Stereo output"
+        : this.options.live
+          ? "Audio devices"
+          : this.options.setup
+            ? "Audio setup"
+            : "Audio devices & mic test",
       false,
       2,
     );
@@ -440,17 +462,19 @@ class AudioSettings {
           2 +
           ";" +
           (margin.length + 5 + cells(q));
-      } else {
+      } else if (list.length) {
         wrap(list[this.index].name, w - 3)
           .slice(0, 2)
           .forEach((v, i) => row(h - 4 + i, v, false, 3));
-      }
+      } else row(h - 4, "R to refresh · Esc to cancel", false, 3);
       row(h - 2, "─".repeat(w - 4), false, 7);
       bar(
         h - 1,
         searching
           ? "↑↓ Select    Enter Use   Esc Clear"
-          : "↑↓ Select  / Find  Enter OK  Esc ←",
+          : this.options.onPlayback
+            ? "↑↓  / Find   Enter Start   Esc ←"
+            : "↑↓ Select  / Find  Enter OK  Esc ←",
       );
     } else {
       labels.forEach((name, i) => {

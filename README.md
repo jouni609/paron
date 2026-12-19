@@ -57,6 +57,8 @@ You can also install a Windows preview from a publisher’s `pear://` link with 
 
 Use Node 22 or 24, npm and a native build toolchain for audio. Run `npm ci`, `npm test`, `npm run lint` and `npm run tui`. The separate `npm start` command opens the original CLI. Use `npm run demo` for an offline room.
 
+For stereo playback in a voice room, use headphones. Run `npm run tui -- --mono` to compare. Run `npm run audio:network` for a [multi-peer listening test](docs/audio.md#multi-peer-listening-test). Select a playback device with the arrows and Enter to hear the received mix and save a WAV. Use `--receive` and `--send` to split the test across machines.
+
 For portable builds, follow [Windows prerequisites](docs/building.md) and run `npm run build:win` or `npm run release:win`.
 
 [Controls](tui/README.md) · [Architecture](docs/architecture.md) · [Audio](docs/audio.md) · [Troubleshooting](docs/troubleshooting.md) · [Release checklist](docs/release.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)

@@ -593,6 +593,7 @@ class App {
       return;
     }
     const s = (this.session = new Session(this.options.demo));
+    s.stereo = !this.options.mono;
     this.setting = 0;
     this.error = "";
     this.networkIndex = 0;

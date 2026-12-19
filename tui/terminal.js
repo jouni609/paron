@@ -135,4 +135,66 @@ function diff(before, after) {
   else if (before.caret && !out) out = "\x1b[?25l";
   return out;
 }
-module.exports = { listen, diff };
+
+function runPanel(create, mouse = true) {
+  const { stdin, stdout } = process;
+  if (!stdin.isTTY || !stdout.isTTY) {
+    throw new Error("Open the audio panel in an interactive terminal.");
+  }
+  let previous = [],
+    closed = false;
+  const test = create(paint, quit);
+  function paint() {
+    if (closed) return;
+    const next =
+      stdout.columns < 38 || stdout.rows < 14
+        ? [
+            "Resize to 38 x 14 or Esc to close".slice(
+              0,
+              Math.max(0, stdout.columns - 1),
+            ),
+          ]
+        : test.render(
+            stdout.columns,
+            stdout.rows,
+            process.env.NO_COLOR === undefined ? stdout.getColorDepth() : 1,
+          );
+    stdout.write(diff(previous, next));
+    previous = next;
+  }
+  stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J");
+  const detach = listen(
+    stdin,
+    stdout,
+    (k) => {
+      if (
+        (stdout.columns >= 38 && stdout.rows >= 14) ||
+        ["q", "Q", "interrupt", "escape"].includes(k)
+      ) {
+        test.key(k);
+      }
+    },
+    () => {
+      stdout.write("\x1b[?25l");
+      previous = [];
+      paint();
+    },
+    { frame: () => previous, mouse },
+  );
+  function quit() {
+    if (closed) return;
+    closed = true;
+    process.off("exit", quit);
+    process.off("SIGINT", quit);
+    process.off("SIGTERM", quit);
+    detach();
+    stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l");
+    test.finish("", true);
+  }
+  process.once("exit", quit);
+  process.once("SIGINT", quit);
+  process.once("SIGTERM", quit);
+  paint();
+}
+
+module.exports = { listen, diff, runPanel };

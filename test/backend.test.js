@@ -58,6 +58,50 @@ test("PortAudio adapter maps 10ms blocks and 20ms stream watermarks to correct d
   t.is(backend.open("input", cfg).inOptions.framesPerBuffer, 480);
   t.is(backend.open("output", cfg).outOptions.maxQueue, 1);
 });
+test("stereo affects playback only and falls back on a mono output", async (t) => {
+  const Audio = require("../lib/audio");
+  for (const mono of [true, false]) {
+    const channels = [],
+      writes = [];
+    let accept;
+    const backend = portAudio({
+      AudioIO: class extends EventEmitter {
+        constructor({ inOptions, outOptions }) {
+          super();
+          const opts = inOptions || outOptions;
+          channels.push(opts.channelCount);
+          t.is(opts.highwaterMark, 1920 * opts.channelCount);
+          if (mono && opts.channelCount === 2) throw new Error("mono only");
+        }
+        start() {}
+        quit() {}
+        write(chunk, next) {
+          writes.push(chunk);
+          accept = next;
+        }
+      },
+    });
+    const audio = new Audio({ stereo: true, backend, preferences: null });
+    t.ok(audio.start());
+    t.alike(channels, mono ? [1, 2, 1] : [1, 2]);
+    t.is(audio.codec.frameBytes, 1920);
+    const frame = Buffer.alloc(1920, 1);
+    frame.fill(2, 960);
+    audio.receivePCM("one", frame, 0);
+    accept();
+    accept();
+    t.alike(
+      writes.map((b) => b.length),
+      Array(3).fill(mono ? 960 : 1920),
+    );
+    t.alike(
+      writes.map((b) => b[0]),
+      [0, 1, 2],
+    );
+    await audio.close();
+  }
+});
+
 test("device clock keeps silence flowing and survives a delayed write without losing speech", (t) => {
   const Audio = require("../lib/audio");
   let now = 0,

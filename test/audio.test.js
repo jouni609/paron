@@ -31,6 +31,35 @@ test("single voice passes through, overlapping signals add and peaks stay in ran
     t.is(m.read(60), null);
   }
 });
+test("stereo seats spread mono PCM without moving voices during pauses", (t) => {
+  const m = new Mixer(4);
+  m.stereo = true;
+  const both = (id, value, now) => m.push(id, frame(value, 4), now);
+  const samples = (now) => {
+    const pcm = m.read(now);
+    return [0, 2, 4, 6].map((i) => pcm.readInt16LE(i));
+  };
+  both("first", 1000, 0);
+  t.alike(samples(0), [1000, 1000, 1000, 1000]);
+  both("first", 1000, 20);
+  both("second", 0, 20);
+  const [, , left, right] = samples(20);
+  t.ok(left > 1000 && right < 500);
+  t.ok(Math.abs(left * left + right * right - 2000000) < 3000);
+  both("second", 1000, 40);
+  t.alike(samples(40), [right, left, right, left]);
+  m.volume("first", 0);
+  both("second", 1000, 60);
+  t.alike(samples(60), [right, left, right, left]);
+  m.volume("first", 2);
+  both("first", 32000, 80);
+  both("second", 32000, 80);
+  t.ok(samples(80).every((x) => x > 30000 && x <= 32767));
+  m.inputs.delete("second");
+  both("first", 500, 100);
+  t.alike(samples(100).slice(-2), [1000, 1000]);
+});
+
 test("bounded queue, stale expiry, volume and flush", (t) => {
   const m = new Mixer(2);
   for (let i = 1; i <= 9; i++) m.push("A", frame(i, 2), 0);

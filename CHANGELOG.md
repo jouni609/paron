@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Spread incoming voices across stereo headphones in the TUI, with mono fallback and a `--mono` option.
+- Select a stereo device to hear independent network senders with `npm run audio:network`. Save the received mix and per-peer counters, or use `--record-only` for silent tests.
+
 - Browse chat with B or a click, copy a selected message with Y and start a public @reply with R.
 - Set a draft aside with Ctrl+S and restore it automatically after a successful send.
 - Search shortcut help with ? and open details with Enter.

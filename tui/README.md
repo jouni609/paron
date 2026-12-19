@@ -157,6 +157,7 @@ join by invite, then unmute one microphone at a time and verify D and M
 independently. Test simultaneous speech before relying on group calls.
 
 The live path uses the [shared audio mixer](../docs/audio.md).
+PortAudio plays incoming speakers in stereo when supported. Launch with `--mono` for centered playback. The microphone and transmitted Opus frames stay mono.
 In the lobby press **F5** or **F3** then **A** to select devices and test playback.
 Inside a device list, press **/** to search by name or host API, Enter to select a result or Esc to clear the filter.
 Press **M** for raw PCM or Opus, **Enter** on Test audio to record three seconds,

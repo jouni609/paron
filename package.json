@@ -8,6 +8,7 @@
     "format": "prettier . --write",
     "test": "brittle test/*.test.js",
     "audio:check": "node scripts/audio-check.js",
+    "audio:network": "node scripts/network-call.js",
     "audio:mic": "node scripts/mic-test.js",
     "audio:native-check": "node native/audio/check.js",
     "audio:dsp-check": "node native/audio/dsp-check.js",

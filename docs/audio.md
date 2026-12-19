@@ -2,9 +2,40 @@
 
 Use F5 in the lobby. Select each endpoint with Enter, arrows and Enter. Press T to save or start a local test with Enter on Test audio. M selects PCM or Opus. Press B with both devices selected to record once and play the original PCM and then the same take through Opus. Both versions use the same local output, with no voice gate or network. The three-second sample stays in memory. In a voice room, /audio switches devices and re-mutes the microphone. PortAudio is the default. When the included C mixer and gate module is present, Paron uses it automatically; set PARON_NATIVE_DSP=0 to force JavaScript or PARON_NATIVE_DSP=1 to require native DSP.
 
+## Multi-peer listening test
+
+Run `npm run audio:network` from a source checkout with development dependencies. It starts an isolated HyperDHT on this machine, four sender processes and one listening TUI session. Every sender has a separate peer ID, clock and 48 kbps mono Opus encoder. Each broadcasts through Paron's normal room transport every 20 ms, including during silence. The sender processes exchange only control messages and counters with their parent. All voice packets travel over network sockets.
+
+In an interactive terminal, select a stereo playback device before the test starts. Use the arrows and Enter or click a device. Press `/` to filter by name, ID or audio API, `R` to refresh and Esc to clear the filter or cancel. The saved Paron output is preselected when it has a unique match. The choice only affects this run. The test never opens a microphone.
+
+The listener uses the same decoder, adaptive queues and stereo mixer as the TUI. The selected PortAudio output drives playback. The same 10 ms blocks are saved to `out/network-call/received.wav` alongside `report.json`. Use a different `--out` folder for each run you want to keep. The default sources are independent bands of noise with pauses.
+
+Use `npm run audio:network -- --list-devices` to see stereo output IDs, then pass `--device ID` to skip the picker. Use `--record-only` for timer-driven capture without PortAudio. Non-interactive runs without a device ID also record only. The test prints the selected device or the recording-only mode before starting.
+
+```powershell
+npm run audio:network -- --peers 8 --seconds 15 --out out/eight
+npm run audio:network -- --peers 4 --tracks out/network-speech --seconds 30 --out out/speech
+```
+
+The second command requires your own source folder. Put individual mono speech tracks named `1.pcm` through `4.pcm` there, one per sender. Use raw 48 kHz signed 16-bit little-endian PCM with complete 1,920-byte frames. Short tracks repeat. The test accepts 2–8 senders and 1–60 seconds. Set `PARON_VOICE=stream` to test ordered transport.
+
+### Two machines
+
+1. On the listening machine, run `npm run audio:network -- --receive --peers 4` and choose an output. Keep the printed invite private. This mode uses normal Hyperswarm discovery.
+2. On the source machine, run the printed `npm run audio:network -- --send ...` command promptly. Add `--tracks path/to/tracks --seconds 30` for speech. Only the sending machine needs the tracks. Use a fresh test room with one listener. Sender audio goes to all peers in that room.
+3. Listen on the receiving machine and compare its report with the counters printed on the sending machine. To inspect `/network` and `/stats` during playback, you can also use an empty voice room in the regular TUI as the listener. Leave your microphone muted and pass its private invite to `--send` on the source machine. The regular TUI does not record.
+
+### Reading the report
+
+- `sent` counts attempted frames per sender. `skipped` counts local backpressure skips toward the listener. `route` is the negotiated outgoing route at the end of the run.
+- `received` counts audio frames delivered to the session, including repairs. `played` counts frames consumed by the mixer. Check sequence gaps, repairs, invalid packets and queue drops independently. The final RTT and smoothed jitter are in milliseconds.
+- `overlapMs` counts time with a frame from every sender in the same mix. `audibleOverlapMs` also requires each decoded input to exceed RMS 150 before panning. This level check includes loud noise and does not measure speech intelligibility.
+- Loopback tests exercise the transport and scheduler on one host. Use separate machines for network conditions and actual headphones for device behavior.
+
 ## Voice and playback
 
 The CLI and TUI mix 48 kHz mono Opus streams on a shared 20 ms clock.
+The TUI requests stereo playback from PortAudio and retries in mono if opening stereo fails. Use `--mono` for a mono comparison. A single input starts centered. As more inputs arrive, the first eight get fixed left/right positions. Further inputs share the center. Pauses preserve positions. When other inputs leave, the remaining input returns to center. Microphone and network audio remain mono. The stereo mixer runs in JS and can still use the native voice gate. The CLI and miniaudio backend retain mono playback.
 Each peer has a six-frame FIFO (120 ms of audio). PortAudio takes 10 ms blocks with one block queued and one write pending. Each 20 ms mix is split into two writes. The output device drives pacing. Silence keeps playback running between talk bursts. Other backends use an anchored timer. Short stalls leave speech queued. Oldest frames expire after 140 ms or when the queue fills.
 
 For timed peers
@@ -16,7 +47,7 @@ Paron uses Opus restricted low delay at all three bitrates. Run `npm run audio:c
 
 Paron uses the pinned OpusScript 0.1.1 WASM handler with its own buffers. Its binding stores each PCM byte in a 16-bit slot. The adapter reserves both bytes per slot and addresses each allocation by byte offset. All encoders and decoders share one WASM heap. Growing it detaches existing typed array views, so the adapter keeps only pointers and creates its view on each use. Recheck that interface when upgrading OpusScript.
 
-At 100% a single decoded voice goes straight through. Overlapping voices
+In mono at 100% a single decoded voice goes straight through. Overlapping voices
 are summed with soft peak limiting above 30000 in signed 16-bit PCM.
 Paron adds no noise suppression, EQ or automatic gain control.
 Set the voice threshold to 0 for continuous transmission while unmuted.

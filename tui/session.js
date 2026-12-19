@@ -7,6 +7,7 @@ class Session extends EventEmitter {
     super();
     this.demo = demo;
     this.backend = backend;
+    this.stereo = true;
     this.people = [];
     this.history = [];
     this.active = new Map();
@@ -146,6 +147,7 @@ class Session extends EventEmitter {
     const Audio = require("../lib/audio");
     const audio = (this.audio = new Audio({
       backend: this.backend,
+      stereo: this.stereo,
       preferences,
       bitrate: this.bitrate,
       isMuted: true,

@@ -37,6 +37,35 @@ function setup() {
   return { devices, runs, ui };
 }
 
+test("network playback picker filters outputs and uses the saved speaker without needing a microphone", (t) => {
+  const speakers = [
+    { id: 1, name: "HDMI", hostAPIName: "Host", maxOutputChannels: 2 },
+    { id: 9, name: "USB", hostAPIName: "Host", maxOutputChannels: 2 },
+  ];
+  const picked = [];
+  let cancelled = false;
+  const ui = new MicTest(
+    () => {},
+    () => {
+      cancelled = true;
+    },
+    { getDevices: () => speakers },
+    {
+      store: { read: () => ({ output: { name: "USB", hostAPIName: "Host" } }) },
+      onPlayback: (d) => picked.push(d.id),
+    },
+  );
+  t.is(ui.index, 1);
+  t.ok(ui.render(80, 24, 1).join("").includes("> #9"));
+  for (const key of ["/", "h", "d", "return"]) ui.key(key);
+  t.alike(picked, [1]);
+  ui.key("escape");
+  ui.key("return");
+  t.alike(picked, [1, 9]);
+  ui.key("escape");
+  t.ok(cancelled);
+});
+
 test("mic menu has distinct foreground and background colors in both color modes", (t) => {
   const { ui } = setup();
   for (const key of [null, "return", "return", "return", "return"]) {
