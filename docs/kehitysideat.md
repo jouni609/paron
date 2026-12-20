@@ -55,7 +55,12 @@ mykistyksen, profiilit ja simuloidun laitekatkon. Tarkista vielä oikealla
 USB-kuulokemikrofonilla irrotus, takaisin kytkentä ja mykistys sekä
 pikanäppäimet toisen sovelluksen ollessa aktiivinen.
 
-## 3. Alpha.10 – identiteetti ja yksityisviestit
+## 3. Alpha.10 – identiteetti ja yksityisviestit (katselmoitavana)
+
+Ota tunniste käyttöön aulassa komennolla `/identity on`. Vertaa
+`/who`-komennon näyttämää koko avainta kaverin kanssa toisessa kanavassa.
+Tunniste ja `/history on` ovat vapaaehtoisia. Yksityisviestejä ei tallenneta.
+Äänipuhelun aikana tavallinen chat on edelleen julkinen. [Käyttöohje](../tui/README.md#identity-and-private-messages).
 
 - Vapaaehtoinen pysyvä paikallinen identiteetti, tunnisteen varmistus,
   kaverilista ja henkilökohtaiset ääniasetukset.

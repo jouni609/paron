@@ -108,6 +108,9 @@ async function quit() {
 }
 const app = new App(
   {
+    profile: values.demo
+      ? null
+      : new (require("./profile"))(path.dirname(file)),
     demo: !!values.demo,
     mouse: !values["no-mouse"],
     textOnly: values["no-audio"],

@@ -39,11 +39,17 @@ function history(ui, app, width, height, spacious, current, top) {
     seen = 0;
   for (const msg of s.history) {
     if (msg.cacheKey !== cacheKey) {
+      const body =
+        (msg.mention ? "@ " : "") +
+        (msg.archived ? "[history] " : "") +
+        msg.text +
+        (msg.edited ? " (edited)" : "") +
+        (msg.reactions ? "  " + [...msg.reactions.values()].join(" ") : "");
       const name = fit(msg.name, Math.min(22, Math.floor(width / 3))).trimEnd();
       const n = cells(name);
       const mine = msg.mine;
       if (spacious && name) {
-        msg.body = wrap(msg.text, width - 6, true);
+        msg.body = wrap(body, width - 6, true);
         msg.lines = [
           part("", width),
           part("  " + (mine ? "❯ " : "● ") + name, n + 4, mine ? 5 : 4) +
@@ -54,7 +60,7 @@ function history(ui, app, width, height, spacious, current, top) {
         const stamp = width < 44 ? "  " : "  " + msg.time + "  ";
         const author = name ? name + "  " : "";
         const indent = stamp.length + cells(author);
-        msg.body = wrap(msg.text, width - indent - 1, true);
+        msg.body = wrap(body, width - indent - 1, true);
         msg.lines = msg.body.map(
           (text, i) =>
             part(i ? "" : stamp, stamp.length, 3) +
@@ -227,15 +233,20 @@ function roomView(ui, app, bottom, status, title) {
     }
     const live = !m.isMuted && s.active.has(m.peerId);
     const volume = s.volumes.get(m.peerId) ?? 100;
-    const label = m.isMuted
-      ? "muted"
-      : volume !== 100
-        ? volume + "%"
-        : live
-          ? "live"
-          : m.isSelf
-            ? "you"
-            : "";
+    const label =
+      m.presence === "away"
+        ? "away"
+        : s.room?.peers?.get(m.peerId)?.typingUntil > Date.now()
+          ? "typing"
+          : m.isMuted
+            ? "muted"
+            : volume !== 100
+              ? volume + "%"
+              : live
+                ? "live"
+                : m.isSelf
+                  ? "you"
+                  : "";
     const tint = m.isMuted ? 3 : live ? 4 : 3;
     const bg = live ? 1 : 0;
     return (
@@ -267,7 +278,14 @@ function roomView(ui, app, bottom, status, title) {
   row(
     0,
     part(logo, cells(logo), 5),
-    part(title, left - cells(logo)),
+    part(
+      s.room?.voiceTarget
+        ? (s.privateCall ? "CALL " : "WHISPER ") +
+            s.room.voiceTarget.name +
+            " · public chat"
+        : title,
+      left - cells(logo),
+    ),
     part(tools, tools.length, 3),
     part(signal, cells(signal) + 2, status === "Connected" ? 4 : 3),
   );

@@ -1,6 +1,7 @@
 const { EventEmitter } = require("node:events");
 const crypto = require("node:crypto");
 const Hotkeys = require("./hotkeys");
+const social = require("./social");
 
 class Session extends EventEmitter {
   constructor(demo, backend) {
@@ -44,6 +45,10 @@ class Session extends EventEmitter {
   }
   updateMeters() {
     const now = Date.now();
+    if (this.callRequest?.expires <= now) {
+      this.callRequest = null;
+      this.log("", "Call request expired");
+    }
     const audio = this.audio;
     if (
       audio?.running &&
@@ -84,15 +89,17 @@ class Session extends EventEmitter {
     const filled = Math.ceil((level * width) / 12);
     return "▰".repeat(filled) + "·".repeat(width - filled);
   }
-  log(name, text, mine = false) {
+  log(name, text, mine = false, details = {}) {
     const time = new Date().toTimeString().slice(0, 5);
     this.history.push({
+      ...details,
       mine,
       name: String(name || "").slice(0, 64),
       text: String(text ?? "").slice(0, 2048),
       time,
     });
     if (this.history.length > 160) this.history.shift();
+    if (name && !details.private) this.profile?.queue(this);
     this.changed();
   }
   clearSpeak(id) {
@@ -145,7 +152,12 @@ class Session extends EventEmitter {
       return;
     }
     const Room = require("../lib/room");
-    const room = (this.room = new Room({ name, isMuted: true, bootstrap }));
+    const room = (this.room = new Room({
+      name,
+      isMuted: true,
+      bootstrap,
+      seed: this.profile?.seed,
+    }));
     const refresh = () => {
       this.people = room.getMembers();
       if (this.people.length === 1) this.started = null;
@@ -154,6 +166,19 @@ class Session extends EventEmitter {
       this.changed();
     };
     room.on("peer-join", (p) => {
+      const friend = this.profile?.data.friends[p.key];
+      if (friend && p.persistent) {
+        if (
+          Number.isFinite(friend.volume) &&
+          friend.volume >= 0 &&
+          friend.volume <= 200
+        ) {
+          this.volumes.set(p.peerId, friend.volume);
+        }
+        if (Number.isFinite(friend.pan) && Math.abs(friend.pan) <= 100) {
+          this.pans.set(p.peerId, friend.pan);
+        }
+      }
       if (p.restored) {
         this.audio?.removePeer(p.peerId);
       }
@@ -163,6 +188,7 @@ class Session extends EventEmitter {
       this.log("", p.name + (p.restored ? " reconnected" : " joined"));
     });
     room.on("peer-leave", (p) => {
+      social.depart(this, p);
       if (this.keys?.ptt && !room.peers.size) {
         this.keys.waitForRelease = true;
         this.setTalking(false);
@@ -186,7 +212,12 @@ class Session extends EventEmitter {
     });
     room.on("peer-state", refresh);
     room.on("self-state", refresh);
-    room.on("chat", (m) => this.log(m.name, m.text));
+    room.on("action", (p, a) => social.incoming(this, p, a));
+    room.on("chat", (m) => {
+      const mention = m.text.toLowerCase().includes("@" + name.toLowerCase());
+      if (mention) this.log("", m.name + " mentioned you · /mentions");
+      this.log(m.name, m.text, false, { id: m.id, key: m.key, mention });
+    });
     room.on("network", () => this.emit("network"));
     room.on("recovery-expired", (id) => {
       this.volumes.delete(id);
@@ -195,7 +226,11 @@ class Session extends EventEmitter {
     });
     room.on("audio", ({ peerId, data, target }) => {
       this.speak(peerId);
-      if (!this.deaf && this.audio?.running) {
+      if (
+        !this.deaf &&
+        this.audio?.running &&
+        (!this.privateCall || room.peers.get(peerId) === room.voiceTarget)
+      ) {
         try {
           this.audio.receiveOpus(peerId, data, target);
         } catch {
@@ -210,6 +245,17 @@ class Session extends EventEmitter {
     this.meterTimer = setInterval(() => this.updateMeters(), 125);
     this.meterTimer.unref();
     this.code = room.roomCode;
+    refresh();
+    if (this.profile) {
+      try {
+        this.history = [
+          ...this.profile.restore(this.code),
+          ...this.history,
+        ].slice(-160);
+      } catch {
+        this.log("", "Local history unavailable");
+      }
+    }
     this.mic = "Text only";
     if (!textOnly) this.openAudio();
     this.changed();
@@ -413,7 +459,20 @@ class Session extends EventEmitter {
       id,
       value === undefined ? undefined : this.pans.get(id) / 100,
     );
+    this.saveMix(id);
     this.changed();
+  }
+  saveMix(id) {
+    const peer = this.room?.peers?.get(id);
+    const friend = peer?.persistent && this.profile?.data.friends[peer.key];
+    if (!friend) return;
+    friend.volume = this.volumes.get(id) ?? 100;
+    friend.pan = this.pans.get(id);
+    try {
+      this.profile.save();
+    } catch {
+      this.log("", "Could not save listening settings");
+    }
   }
   adjustVolume(id, delta) {
     const percent = Math.max(
@@ -421,6 +480,7 @@ class Session extends EventEmitter {
       Math.min(200, (this.volumes.get(id) ?? 100) + delta),
     );
     this.volumes.set(id, percent);
+    this.saveMix(id);
     this.applyMix(id);
     this.changed();
   }
@@ -443,6 +503,15 @@ class Session extends EventEmitter {
     this.setTalking(this.mic !== "On");
   }
   setTalking(open) {
+    if (
+      open &&
+      ((this.callRequest && !this.callRequest.incoming) ||
+        (this.room?.voiceTarget &&
+          this.room.peers.get(this.room.voiceTarget.peerId) !==
+            this.room.voiceTarget))
+    ) {
+      return;
+    }
     if (!["On", "Muted"].includes(this.mic)) return;
     if ((this.mic === "On") === open) return;
     const muted = !open;
@@ -459,8 +528,11 @@ class Session extends EventEmitter {
   }
   send(text) {
     if (!this.canSend) return false;
-    this.room?.broadcastChat(text);
-    this.log(this.name, text, true);
+    const sent = this.room?.broadcastChat(text);
+    this.log(this.name, text, true, {
+      id: sent?.id,
+      key: this.room?.publicKey,
+    });
     return true;
   }
   async close() {
@@ -469,6 +541,7 @@ class Session extends EventEmitter {
     clearTimeout(this.retryTimer);
     this.stopKeys();
     this.closed = true;
+    this.profile?.flush(this);
     for (const timer of this.activeTimers.values()) clearTimeout(timer);
     this.activeTimers.clear();
     this.active.clear();

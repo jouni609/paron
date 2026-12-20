@@ -4,10 +4,13 @@ const rates = [24000, 48000, 96000];
 const { parseTarget, invite } = require("../lib/invite");
 const { helpKey } = require("./help");
 const Hotkeys = require("./hotkeys");
+const social = require("./social");
+const extensions = [social];
 
 class App {
   constructor(options, paint, quit, save) {
     this.options = options;
+    this.profile = options.profile;
     this.paint = paint;
     this.quit = quit;
     this.save = save;
@@ -224,6 +227,10 @@ class App {
     this.paint();
   }
   reply(msg = this.session.history.findLast((m) => m.name && !m.mine)) {
+    if (msg?.private) {
+      this.error = "Private message · use /dm";
+      return;
+    }
     const name = clean(msg?.name).trim();
     if (!name || msg.mine) {
       this.error = "Select another person's message";
@@ -259,7 +266,14 @@ class App {
       this.selectedMessage = entries[next];
       this.messageOffset = 0;
     } else if (index < 0) this.error = "Message no longer in history";
-    else if (k === "r" || k === "return") this.reply(msg);
+    else if (k === "q" || k === "+") {
+      try {
+        if (k === "q") social.quote(this, msg);
+        else social.message(this.session, "react", "👍", msg);
+      } catch (err) {
+        this.error = err.message;
+      }
+    } else if (k === "r" || k === "return") this.reply(msg);
     else if (k === "y") {
       this.copyText(clean(msg.text), (ok) => {
         if (this.mode !== "messages" || this.selectedMessage !== msg) return;
@@ -422,9 +436,24 @@ class App {
       ["help", "Keyboard shortcuts"],
     ];
   }
+  get extraCommands() {
+    if (this.session?.demo || this.options.demo) return [];
+    return extensions.flatMap((ext) =>
+      Object.entries(ext[this.session ? "room" : "lobby"] || {}).map(
+        ([name, label]) => [name, label, "", ext],
+      ),
+    );
+  }
   get commands() {
-    const items = this.session ? this.roomActions : this.lobbyActions;
+    const items = [
+      ...(this.session ? this.roomActions : this.lobbyActions),
+      ...this.extraCommands,
+    ];
     const query = this.query.toLowerCase().trim();
+    const exact = items.find(
+      (item) => item[3] && this.query.toLowerCase().startsWith(item[0] + " "),
+    );
+    if (exact) return [exact];
     const direct = items.filter(([name]) => name.startsWith(query));
     if (!query) return direct;
     const terms = query.split(/\s+/);
@@ -494,7 +523,7 @@ class App {
       (!this.session || !!this.session.audio)
     );
   }
-  commandKey(k) {
+  async commandKey(k) {
     const matches = this.commands;
     const selected = matches[this.choice]?.[0];
     if (k === "/" && !this.query && (!this.session || !this.draft)) {
@@ -512,6 +541,22 @@ class App {
     ) {
       this.mode = this.back;
     } else if (k === "return" && selected) {
+      if (matches[this.choice][3]) {
+        const ext = matches[this.choice][3];
+        const arg = this.query.toLowerCase().startsWith(selected + " ")
+          ? this.query.slice(selected.length + 1).trim()
+          : "";
+        this.mode = this.back;
+        try {
+          return await ext.execute(this, selected, arg);
+        } catch (error) {
+          this.error = clean(error.message);
+          this.mode = "commands";
+          return;
+        } finally {
+          this.paint();
+        }
+      }
       if (!this.session) return this.lobbyAction(selected);
       this.mode = this.back;
       if (selected === "find") this.openFind();
@@ -554,7 +599,11 @@ class App {
         this.setting = 0;
         this.mode = "settings";
       } else this.mode = selected;
-    } else if ((k === "tab" || k === "right") && selected) {
+    } else if (
+      (k === "tab" || k === "right") &&
+      selected &&
+      !this.query.startsWith(selected + " ")
+    ) {
       this.query = selected;
       this.choice = 0;
     } else if (
@@ -581,11 +630,14 @@ class App {
     } else if (k === "clear" || k === "word") {
       this.query = k === "clear" ? "" : this.query.replace(/\S+\s*$/, "");
       this.choice = 0;
-    } else if (k === "backspace" || /^[a-z0-9 ]$/i.test(k)) {
+    } else if (
+      k === "backspace" ||
+      (Array.from(k).length === 1 && clean(k) === k)
+    ) {
       this.query =
         k === "backspace"
-          ? this.query.slice(0, -1)
-          : (this.query + k).slice(0, 20);
+          ? Array.from(this.query).slice(0, -1).join("")
+          : (this.query + k).slice(0, 1200);
       this.choice = 0;
     }
   }
@@ -642,6 +694,7 @@ class App {
       return;
     }
     const s = (this.session = new Session(this.options.demo));
+    s.profile = this.profile;
     s.stereo = !this.options.mono;
     s.talkKey = this.talkKey;
     s.alerts = this.alerts;
@@ -778,7 +831,9 @@ class App {
       const text = clean(k.paste.replace(/[\r\n\t]+/g, " ")).trim();
       if (!text) return;
       if (this.mode === "commands") {
-        this.query = (this.query + text.replace(/^\//, "")).slice(0, 20);
+        this.query = (
+          this.query + (this.query ? text : text.replace(/^\//, ""))
+        ).slice(0, 1200);
         this.choice = 0;
         return this.paint();
       }
@@ -1027,7 +1082,17 @@ class App {
           this.setDraft("");
         }
         this.scroll = 0;
-      } else this.edit("draft", k, 512);
+      } else {
+        this.edit("draft", k, 512);
+        if (
+          this.draft &&
+          !s.room?.voiceTarget &&
+          Date.now() > (s.nextTyping || 0)
+        ) {
+          s.nextTyping = Date.now() + 1500;
+          s.room?.action?.({ kind: "typing" });
+        }
+      }
     } else if (this.mode !== "room") {
       if (this.mode === "invite" && cmd === "c") this.copyInvite();
       if (k === "escape" || k === "return") this.mode = this.back;

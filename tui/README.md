@@ -39,6 +39,31 @@ C or /compact hides chat. Enter brings the composer back temporarily.
 Small terminals automatically show the compact room down to 32 by 7.
 Resize to at least 38 by 13 for full controls.
 
+## Identity and private messages
+
+Type commands with their arguments in the slash menu or use Ctrl+K. Keep
+private messages in that menu. Ordinary chat is public even in a voice call.
+Use a unique single-word name or `#` followed by the full key from `/who`.
+
+- In the lobby `/identity on` reuses a local key for future joins. This
+  makes sessions linkable across rooms. `/identity off` resumes fresh keys
+  without deleting the seed. Protect the plaintext `~/.paron/contacts.json`.
+- Compare the full public key through another trusted channel before using
+  `/friend Aino KEY`. Friends keep local volume and stereo placement.
+  `/friends` lists contacts and `/unfriend KEY` removes one. Online status
+  only reflects the current room. Use `/away` and `/back` for presence.
+- `/dm Aino text` addresses one connection. `/whisper Aino` directs outgoing
+  voice only. `/call Aino` requests two-way private voice. Use `/answer Aino`
+  within 30 seconds. Press M to speak after switching. `/hangup` returns to
+  room audio muted. Other participants can still see mic state.
+- Select a public message with B, press Q to quote or + to react. Try
+  `/react ok`, `/quote`, `/edit corrected text`, `/delete` and `/mentions`.
+  Edit and delete affect your latest live public message on compatible
+  connected clients. Others may retain copies. Typing appears while composing.
+- `/history on` stores up to 100 public messages per room locally in plaintext.
+  `/history off` stops saving and loading. Previously saved files remain in
+  `~/.paron/history`. DMs are excluded. Both history and identity default off.
+
 ## Windows hotkeys
 
 The optional Node-API module checks only the chosen hold key, F9 and F10 while enabled

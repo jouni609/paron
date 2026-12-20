@@ -74,7 +74,12 @@ function prompt(ui, app) {
           ? "Room name or invite link"
           : "Display name";
   const reserved = commands
-    ? Math.min(7, h - 7, (s ? app.roomActions : app.lobbyActions).length)
+    ? Math.min(
+        7,
+        h - 7,
+        (s ? app.roomActions : app.lobbyActions).length +
+          app.extraCommands.length,
+      )
     : 0;
   const input = editor(
     value,
