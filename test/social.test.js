@@ -51,14 +51,37 @@ test("optional identity, directed chat and audio exclude a third participant", a
   await until(() => [a, b, c].every((s) => s.people.length === 3));
   a.openAudio(null);
   b.openAudio(null);
+  c.openAudio(null);
+  await until(() => [...a.room.peers.values()].every((peer) => peer.listening));
   t.is(b.room.peers.get(a.room.peerId).key, a.room.publicKey);
   t.ok(b.room.peers.get(a.room.peerId).persistent);
+  b.profile = new Profile(path.join(dir, "b"));
+  social.execute(
+    { session: b, profile: b.profile },
+    "friend",
+    "A " + a.room.publicKey,
+  );
+  b.adjustVolume(a.room.peerId, -30);
+  b.setPan(a.room.peerId, 50);
+  const saved = new Profile(path.join(dir, "b")).data.friends[a.room.publicKey];
+  t.is(saved.volume, 70);
+  t.is(saved.pan, 50);
+  social.execute(app, "away", "");
+  await until(() =>
+    b.people.some((p) => p.key === a.room.publicKey && p.presence === "away"),
+  );
   social.execute(app, "dm", "B secret");
   await until(() => b.history.some((m) => m.text === "secret" && m.private));
   a.send("public");
   await until(() => c.history.some((m) => m.text === "public"));
   social.execute(app, "edit", "updated");
   await until(() => c.history.some((m) => m.text === "updated"));
+  const updated = c.history.find((m) => m.text === "updated");
+  await until(() => b.history.some((m) => m.id === updated.id));
+  b.room.action({ kind: "delete", id: updated.id, owner: a.room.publicKey });
+  social.execute({ session: b }, "react", "ok");
+  await until(() => updated.reactions?.size === 1);
+  t.is(updated.text, "updated");
   profile.flush(a);
   t.absent(JSON.stringify(profile.restore(code)).includes("secret"));
   t.ok(profile.restore(code).some((m) => m.text === "updated"));

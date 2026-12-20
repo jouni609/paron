@@ -31,6 +31,7 @@
     "pear:publish": "node scripts/pear.js publish",
     "pear:seed": "node scripts/pear.js seed",
     "test:stress": "node scripts/stress.js",
+    "test:soak": "node scripts/call-soak.js",
     "smoke:win": "node scripts/smoke.js"
   },
   "dependencies": {

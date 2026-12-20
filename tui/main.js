@@ -106,11 +106,20 @@ async function quit() {
   restore();
   await Promise.all([picker?.closing, app.closing, app.session?.close()]);
 }
+let profile;
+if (!values.demo) {
+  try {
+    profile = new (require("./profile"))(path.dirname(file));
+  } catch {
+    console.error(
+      "Cannot load ~/.paron/contacts.json. Check the file or move it aside before restarting.",
+    );
+    process.exit(1);
+  }
+}
 const app = new App(
   {
-    profile: values.demo
-      ? null
-      : new (require("./profile"))(path.dirname(file)),
+    profile,
     demo: !!values.demo,
     mouse: !values["no-mouse"],
     textOnly: values["no-audio"],
@@ -133,6 +142,7 @@ const app = new App(
     bitrate: settings.bitrate,
     talkKey: settings.talkKey,
     alerts: settings.alerts === true,
+    avatars: settings.avatars === true,
   },
   paint,
   quit,

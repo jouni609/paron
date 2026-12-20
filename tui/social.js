@@ -231,8 +231,14 @@ function execute(app, cmd, arg) {
   }
   if (cmd === "history") {
     const profile = contacts(app);
+    const previous = profile.data.history;
     profile.data.history = toggle(arg);
-    profile.save();
+    try {
+      profile.save();
+    } catch (error) {
+      profile.data.history = previous;
+      throw error;
+    }
     return note("Local public history " + arg + " · old files retained");
   }
   if (cmd === "friends") {
@@ -298,11 +304,13 @@ function execute(app, cmd, arg) {
   if (cmd === "hangup") return hangup(s);
   const p = target(s, who);
   if (cmd === "dm") {
-    if (!text || text.length > 1024) throw Error("Usage: /dm name message");
-    tell(s, p, { kind: "dm", text });
-    return direct(s, p, text, true);
+    const body = arg.slice(who.length).trim();
+    if (!body || body.length > 1024) throw Error("Usage: /dm name message");
+    tell(s, p, { kind: "dm", text: body });
+    return direct(s, p, body, true);
   }
   if (!s.audio?.running) throw Error("Voice unavailable");
+  if (p.listening === false) throw Error("Peer is in text-only mode");
   if (s.room.managed && !s.room.managed.sameChannel(p)) {
     throw Error("Join the same voice channel first");
   }

@@ -2,6 +2,8 @@ const { EventEmitter } = require("node:events");
 const crypto = require("node:crypto");
 const Hotkeys = require("./hotkeys");
 const social = require("./social");
+const activities = require("./activities");
+const Transfers = require("./transfers");
 
 class Session extends EventEmitter {
   constructor(demo, backend) {
@@ -45,6 +47,7 @@ class Session extends EventEmitter {
   }
   updateMeters() {
     const now = Date.now();
+    activities.tick(this, now);
     if (this.callRequest?.expires <= now) {
       this.callRequest = null;
       this.log("", "Call request expired");
@@ -153,6 +156,14 @@ class Session extends EventEmitter {
       this.log("Aino", "Give me a minute.");
       return;
     }
+    this.transfers = new Transfers(
+      this,
+      require("node:path").join(
+        this.profile?.dir ||
+          require("node:path").join(require("node:os").homedir(), ".paron"),
+        "downloads",
+      ),
+    );
     const Room = require("../lib/room");
     const room = (this.room = new Room({
       name,
@@ -160,6 +171,7 @@ class Session extends EventEmitter {
       bootstrap,
       seed: this.profile?.seed,
       host: this.host,
+      listening: !textOnly,
     }));
     const refresh = () => {
       this.people = room.getMembers();
@@ -195,6 +207,13 @@ class Session extends EventEmitter {
       refresh();
     });
     room.on("peer-join", (p) => {
+      if (
+        this.room.voiceTarget &&
+        this.room.voiceTarget.peerId === p.peerId &&
+        this.room.voiceTarget !== p
+      ) {
+        social.depart(this, this.room.voiceTarget);
+      }
       const friend = this.profile?.data.friends[p.key];
       if (friend && p.persistent) {
         if (
@@ -218,6 +237,7 @@ class Session extends EventEmitter {
     });
     room.on("peer-leave", (p) => {
       social.depart(this, p);
+      this.transfers.expire(p);
       if (this.keys?.ptt && !room.peers.size) {
         this.keys.waitForRelease = true;
         this.setTalking(false);
@@ -241,7 +261,15 @@ class Session extends EventEmitter {
     });
     room.on("peer-state", refresh);
     room.on("self-state", refresh);
-    room.on("action", (p, a) => social.incoming(this, p, a));
+    room.on("action", (p, a) => {
+      social.incoming(this, p, a);
+      activities.incoming(this, p, a);
+      try {
+        this.transfers.receive(p, a);
+      } catch (error) {
+        this.log("", error.message);
+      }
+    });
     room.on("chat", (m) => {
       const mention = m.text.toLowerCase().includes("@" + name.toLowerCase());
       if (mention) this.log("", m.name + " mentioned you · /mentions");
@@ -319,6 +347,7 @@ class Session extends EventEmitter {
         audio.running && audio.preferences?.input && audio.preferences?.output;
       this.stopKeys();
       this.mic = "Audio error";
+      room.setListening?.(false);
       room.setMute(true);
       audio.stop();
       if (!recovering || retry) {
@@ -327,6 +356,7 @@ class Session extends EventEmitter {
       if (retry) this.scheduleRecovery(audio, 0);
     });
     if (!audio.start()) return false;
+    room.setListening?.(true);
     this.mic = "Muted";
     for (const id of new Set([
       ...this.volumes.keys(),
@@ -572,6 +602,7 @@ class Session extends EventEmitter {
     this.stopKeys();
     this.closed = true;
     this.profile?.flush(this);
+    this.transfers?.close();
     for (const timer of this.activeTimers.values()) clearTimeout(timer);
     this.activeTimers.clear();
     this.active.clear();

@@ -6,7 +6,8 @@ const { helpKey } = require("./help");
 const Hotkeys = require("./hotkeys");
 const social = require("./social");
 const hosting = require("./hosting");
-const extensions = [social, hosting];
+const activities = require("./activities");
+const extensions = [social, hosting, activities];
 
 class App {
   constructor(options, paint, quit, save) {
@@ -31,6 +32,7 @@ class App {
       ? options.talkKey
       : 8;
     this.alerts = options.alerts === true;
+    this.avatars = options.avatars === true;
     this.networkIndex = 0;
     this.compact = !!options.compact;
     this.favoriteIndex = 0;
@@ -65,6 +67,7 @@ class App {
       bitrate: this.bitrate,
       talkKey: this.talkKey,
       alerts: this.alerts,
+      avatars: this.avatars,
       compact: this.compact,
       favorites: this.favorites,
     });
@@ -170,6 +173,7 @@ class App {
   resetComposer() {
     this.stashed = null;
     this.selectedMessage = this.visibleMessage = null;
+    this.linkPreview = null;
     this.helpQuery = "";
     this.helpIndex = 0;
     this.helpExpanded = false;
@@ -228,6 +232,7 @@ class App {
       if (this.mode !== "messages") this.messageBack = this.mode;
       this.mode = "messages";
       this.selectedMessage = msg;
+      this.linkPreview = null;
       this.messageOffset = 0;
       this.error = this.copyNotice = "";
     }
@@ -280,7 +285,8 @@ class App {
       } catch (err) {
         this.error = err.message;
       }
-    } else if (k === "r" || k === "return") this.reply(msg);
+    } else if (k === "o") activities.openLink(this, msg);
+    else if (k === "r" || k === "return") this.reply(msg);
     else if (k === "y") {
       this.copyText(clean(msg.text), (ok) => {
         if (this.mode !== "messages" || this.selectedMessage !== msg) return;
@@ -554,6 +560,25 @@ class App {
     } else if (k === "return" && selected) {
       if (matches[this.choice][3]) {
         const ext = matches[this.choice][3];
+        if (
+          [
+            "send",
+            "approve",
+            "ban",
+            "delete",
+            "kick",
+            "admin",
+            "demote",
+            "unban",
+            "accept",
+            "deny",
+            "decline",
+          ].includes(selected) &&
+          this.query.trim().toLowerCase().split(" ")[0] !== selected
+        ) {
+          this.error = "Type /" + selected + " in full to confirm";
+          return;
+        }
         const arg = this.query.toLowerCase().startsWith(selected + " ")
           ? this.query.slice(selected.length + 1).trim()
           : "";
@@ -751,6 +776,7 @@ class App {
         name,
         target,
         this.options.textOnly || this.options.skipAudio,
+        this.options.bootstrap,
       );
       if (this.session !== s || s.closed) return;
       const saved = this.favorites.find((item) => item.code === s.code);
@@ -848,6 +874,10 @@ class App {
       const text = clean(k.paste.replace(/[\r\n\t]+/g, " ")).trim();
       if (!text) return;
       if (this.mode === "commands") {
+        if (this.query.length + text.length > 1200) {
+          this.error = "Command too long";
+          return this.paint();
+        }
         this.query = (
           this.query + (this.query ? text : text.replace(/^\//, ""))
         ).slice(0, 1200);
@@ -942,6 +972,19 @@ class App {
       this.mode = "commands";
       this.query = "";
       this.choice = 0;
+    } else if (this.mode === "speakers") {
+      if (k === "escape" || k === "return") this.mode = this.back;
+      if (cmd === "m") s.mute();
+      if (cmd === "d") s.toggleSound();
+      if (k === "up" || k === "down") {
+        this.speakerOffset = Math.max(
+          0,
+          Math.min(
+            s.people.length - 1,
+            this.speakerOffset + (k === "up" ? -1 : 1),
+          ),
+        );
+      }
     } else if (this.mode === "network" || this.mode === "stats") {
       if (k === "escape" || k === "return") this.mode = this.back;
       else if (k === "tab" && s.room && s.audio) {
@@ -1087,6 +1130,15 @@ class App {
       else if (k === "escape") this.mode = "room";
       else if (k === "return") {
         const text = this.draft.trim();
+        if (!s.demo && /^\/(?:dm|send|whisper|call)\s/i.test(text)) {
+          this.mode = "commands";
+          this.back = "room";
+          this.query = text.slice(1);
+          this.choice = 0;
+          this.setDraft("");
+          this.error = "Review private command · Enter to confirm";
+          return this.paint();
+        }
         if (text && !s.send(text)) {
           return this.paint();
         }

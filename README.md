@@ -46,6 +46,16 @@ Subsequent launches open the lobby. Type directly into the prompt, use the arrow
 
 In a connected room, click the RTT line to inspect each peer. It shows the highest available round trip and, for voice, the configured Opus bitrate and outgoing route as space permits.
 
+## Features under review
+
+The development branch includes commands added after the alpha.9 download.
+Open the slash menu, type a command with its arguments and press Enter.
+Use **?** in a room to find commands.
+
+- [Identity and private messages](tui/README.md#identity-and-private-messages) cover opt-in keys and history, friends, private voice, DMs and message actions.
+- [Hosted rooms](tui/README.md#hosted-rooms) use an online owner and optional admission approval. Start with `/host` in the lobby.
+- [Files and group tools](tui/README.md#files-and-group-tools) include accepted transfers, votes, timers, speaker view and diagnostics.
+
 ## Privacy and limitations
 
 Hyperswarm uses distributed discovery and encrypted peer connections. Each participant sends audio directly to peers. Network addresses can be visible and display names are unverified. Anyone with the same room name or invite can find the room. Prefer random rooms and share invites privately. The invite checksum detects typing errors.

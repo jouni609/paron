@@ -168,6 +168,15 @@ function shortcuts(app) {
       }
     }
   }
+  if (!s.demo) {
+    for (const [command, usage] of app.extraCommands) {
+      rows.push([
+        command[0].toUpperCase() + command.slice(1),
+        "/" + command,
+        usage + " · Type /" + command + " in the room command menu.",
+      ]);
+    }
+  }
   rows.push([
     "Leave / Quit",
     "Esc / Q",

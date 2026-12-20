@@ -155,8 +155,8 @@ function prompt(ui, app) {
   if (active) caret(y + 1 + input.y, 5 + input.x);
   if (browsing) {
     const text =
-      w >= 53
-        ? "↑↓ Select    R Reply    Y Copy    Esc Back"
+      w >= 58
+        ? "↑↓  R Reply  Y Copy  Q Quote  + React  O Link  Esc Back"
         : "↑↓  R Reply  Y Copy  Esc Back";
     full(h - 1, text, 3);
     ui.links(h - 1, 2, text, {
@@ -164,6 +164,9 @@ function prompt(ui, app) {
       "↓": "down",
       "R Reply": "r",
       "Y Copy": "y",
+      "Q Quote": "q",
+      "+ React": "+",
+      "O Link": "o",
       "Esc Back": "escape",
     });
   } else if (app.error) full(h - 1, app.error, 6);
@@ -479,6 +482,7 @@ function panel(ui, app, status) {
     ui.wheel(0, h, 0, w, ui.navigate);
   }
   const titles = {
+    speakers: "Speakers",
     settings: "Settings",
     favorites: "Favorites",
     volume: "Mixer",
@@ -603,6 +607,44 @@ function panel(ui, app, status) {
         : "Enter Join   Del Remove   Esc Back",
       { "Enter Join": "return", "Del Remove": "delete" },
     );
+  } else if (mode === "speakers") {
+    const peers = s.people
+      .slice()
+      .sort(
+        (a, b) =>
+          Number(s.active.has(b.peerId)) - Number(s.active.has(a.peerId)),
+      );
+    const count = h - 6;
+    const offset = Math.min(
+      app.speakerOffset || 0,
+      Math.max(0, peers.length - count),
+    );
+    const bars = w >= 55 ? 16 : 8;
+    paired(
+      2,
+      s.room?.voiceTarget ? "Private voice" : "Mic " + s.micLabel,
+      s.remaining ? s.remaining + "s" : s.duration,
+      5,
+    );
+    ui.wheel(3, count, 0, w, ui.navigate);
+    peers.slice(offset, offset + count).forEach((m, i) => {
+      const live = s.active.has(m.peerId) && !m.isMuted;
+      const tag =
+        m.listening === false
+          ? "text"
+          : m.isMuted
+            ? "mute"
+            : live
+              ? "live"
+              : "";
+      option(
+        3 + i,
+        live,
+        m.name,
+        tag.padEnd(5) + " " + s.meter(m.peerId, bars),
+      );
+    });
+    footer("↑↓  M Mic   D Sound   Esc Back", { "M Mic": "m", "D Sound": "d" });
   } else if (mode === "volume" || mode === "radar") {
     const radar = mode === "radar";
     const mono = !s.stereo || (s.audio?.running && !s.audio.mixer.stereo);
@@ -705,6 +747,16 @@ function panel(ui, app, status) {
         ["Repaired in", peer.recovered ?? "--"],
       ].forEach(([a, b], i) => paired(4 + i, a, String(b), 3, 2));
       if (peer.target === null) full(10, "Legacy peer", 3);
+      if (h >= 16 && peer.trend?.length) {
+        const graph = (index, step) =>
+          peer.trend
+            .map(
+              (pair) => "▁▂▃▄▅▆▇█"[Math.min(7, Math.floor(pair[index] / step))],
+            )
+            .join("");
+        paired(12, "RTT", graph(0, 20), 3, 4);
+        paired(13, "Jitter", graph(1, 3), 3, 5);
+      }
     } else {
       full(3, s.room.recovering.size ? "Reconnecting" : "Waiting for peers", 3);
     }

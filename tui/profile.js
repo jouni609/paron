@@ -25,7 +25,11 @@ class Profile {
     this.dir = dir;
     this.file = path.join(dir, "contacts.json");
     this.data = read(this.file, { friends: {}, history: false });
-    if (!this.data.friends || typeof this.data.friends !== "object") {
+    if (
+      !this.data.friends ||
+      typeof this.data.friends !== "object" ||
+      Array.isArray(this.data.friends)
+    ) {
       throw Error("Invalid contacts file");
     }
     this.pending = new Map();
@@ -44,8 +48,14 @@ class Profile {
     if (enabled && !this.data.seed) {
       this.data.seed = crypto.randomBytes(32).toString("hex");
     }
+    const previous = this.data.enabled;
     this.data.enabled = enabled;
-    this.save();
+    try {
+      this.save();
+    } catch (err) {
+      this.data.enabled = previous;
+      throw err;
+    }
   }
   archive(code) {
     if (!/^[a-f0-9]{64}$/.test(code)) throw Error("Invalid archive ID");

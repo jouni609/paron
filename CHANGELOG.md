@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Alpha.10 adds optional persistent keys, friends and local listening preferences, private messages and calls, presence, message actions and optional public history.
+- Alpha.11 adds owner-managed rooms with approval, roles, expiring invitations, moderation, voice channels and room notices. Favorite counts distinguish estimates from last observations.
+- Beta.1 adds approved file transfers, link previews, highlighted code, polls, ready checks, group timers, speaker view, avatars, themes, connection diagnostics and a local call soak test.
+
 ## 0.1.0-alpha.9 · Windows preview
 
 - Add a live mic meter, sustained muted-input warning, peer levels and a call timer. Muted audio stays local.

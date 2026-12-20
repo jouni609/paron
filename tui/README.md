@@ -22,8 +22,8 @@ Type a room name or paste a link into the bottom prompt and press Enter. Press T
 ## Profile, favorites and invites
 
 A successful live join saves the display name for next time. The local
-profile ID in Settings stays on this machine. Peers still see a fresh
-session ID. Press F or use /favorite to save or remove the current room.
+profile ID in Settings stays on this machine. Transport keys are fresh by
+default. Press F or use /favorite to save or remove the current room.
 F4 in the lobby opens up to 32 favorites. Type to filter by name. Esc clears the filter first. Select with Up/Down, Enter to
 join or Delete to remove. A star in the title marks a saved room.
 Only explicitly saved rooms are retained. The local preferences file
@@ -86,6 +86,32 @@ prevents new admission and does not evict connected members.
 - F4 shows last observed counts. `/counts` explicitly queries favorite topics
   without announcing or joining. Estimates count advertised keys, possibly
   stale or awaiting approval. The lookup discloses interest in those topics.
+
+## Files and group tools
+
+- Type `/send Aino C:\Users\Me\Desktop\notes.txt` in the command menu.
+  Supply a regular file of 1 byte to 4 MiB. A filename, size and digest go
+  to the chosen peer. They enter `/accept ID` or `/decline ID` within 60 seconds.
+  Only acceptance starts sending content. Each connection supports one
+  pending incoming offer. A session supports one active transfer per direction.
+  The receiver checks the digest and saves a random `.download` filename
+  under `~/.paron/downloads`. Review the source and contents before use.
+  Files never open automatically.
+- Select a chat message with **B**. Press **O** to preview its first HTTPS
+  link. Press **O** again within ten seconds to open it in your default browser.
+  Sending `/code js const answer = 42` highlights a short snippet.
+- Try `/poll Another round?`, `/ready`, `/vote yes`, `/vote no`, `/results`
+  and `/timer 5m`. One poll and one timer are active at a time. Votes are
+  visible to connected peers. Timers start on receipt. Late arrivals do
+  not receive earlier activity.
+- Use `/speakers` for a speaker-first panel with level meters and mic
+  controls. Esc goes back. `/avatars` toggles symbols derived from public
+  keys. Symbols can repeat. Verify identities with the full key. Choose
+  Aurora or Ember in Settings.
+- `/doctor` summarizes local audio state and connected peers. A hosted
+  room reports how many roster links are missing. `/network` shows up to
+  24 RTT and jitter samples on taller terminals. Compatible clients skip
+  voice delivery to text-only peers, marked **text** in the list.
 
 ## Windows hotkeys
 
