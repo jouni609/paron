@@ -64,6 +64,29 @@ Use a unique single-word name or `#` followed by the full key from `/who`.
   `/history off` stops saving and loading. Previously saved files remain in
   `~/.paron/history`. DMs are excluded. Both history and identity default off.
 
+## Hosted rooms
+
+Use `/host` in the lobby to start a new moderated room. F2 and ordinary
+invites still open unmanaged rooms. Share the I panel link privately.
+The first hosted invite lasts one hour. `/ticket 15` creates another
+valid for 15 minutes (1–1440). Up to 64 tickets coexist. Expiration
+prevents new admission and does not evict connected members.
+
+- `/room` lists roles, voice channels, topic and pin. `/channel games/red`
+  selects a voice channel with up to three path components. Members can
+  join any channel. Switching starts muted. Text remains room-wide.
+- The owner uses `/admin name`, `/demote name` and `/unban #key`. Moderators
+  use `/lock`, `/unlock`, `/requests`, `/approve name`, `/deny name`, `/kick name`,
+  `/ban name`, `/topic text`, `/welcome text` and `/pin text`. A kick requires
+  approval on rejoining with the same key. A ban blocks that key. Users
+  can change keys. Lock and verify requests for a restricted group.
+- The owner is the online authority for at most 32 members. Guests pause
+  room traffic on losing their owner link. Starting a new hosted room creates
+  new invitations and permissions. Roles and bans are held in memory.
+- F4 shows last observed counts. `/counts` explicitly queries favorite topics
+  without announcing or joining. Estimates count advertised keys, possibly
+  stale or awaiting approval. The lookup discloses interest in those topics.
+
 ## Windows hotkeys
 
 The optional Node-API module checks only the chosen hold key, F9 and F10 while enabled

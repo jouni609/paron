@@ -132,9 +132,11 @@ class Session extends EventEmitter {
   }
   async start(name, target, textOnly, bootstrap) {
     this.name = name;
-    this.title = /^[a-f0-9]{64}$/i.test(target)
-      ? "Room " + target.slice(0, 6)
-      : target;
+    this.title = /^paron:\/\/host\//.test(target)
+      ? "Hosted room"
+      : /^[a-f0-9]{64}$/i.test(target)
+        ? "Room " + target.slice(0, 6)
+        : target;
     if (this.demo) {
       this.status = "Demo";
       this.mic = "On";
@@ -157,6 +159,7 @@ class Session extends EventEmitter {
       isMuted: true,
       bootstrap,
       seed: this.profile?.seed,
+      host: this.host,
     }));
     const refresh = () => {
       this.people = room.getMembers();
@@ -165,6 +168,32 @@ class Session extends EventEmitter {
       this.syncCapture();
       this.changed();
     };
+    room.on("notice", (msg) => this.log("", msg));
+    room.on("channel", (channel) => {
+      this.stopKeys();
+      this.setTalking(false);
+      this.audio?.mixer.flush();
+      if (this.audio?.running) this.audio.resetEncoder(this.bitrate);
+      if (channel) this.log("", "Voice · " + channel + " · mic muted");
+    });
+    room.on("roster", () => {
+      const h = room.managed;
+      if (this.pin !== h.pin && h.pin) this.log("", "Pinned · " + h.pin);
+      if (this.topicText !== h.topicText && h.topicText) {
+        this.log("", "Topic · " + h.topicText);
+      }
+      this.pin = h.pin;
+      this.topicText = h.topicText;
+      if (this.audio) {
+        for (const p of room.peers.values()) {
+          if (!h.sameChannel(p) && this.audio.mixer.inputs.has(p.peerId)) {
+            this.audio.removePeer(p.peerId);
+            this.applyMix(p.peerId);
+          }
+        }
+      }
+      refresh();
+    });
     room.on("peer-join", (p) => {
       const friend = this.profile?.data.friends[p.key];
       if (friend && p.persistent) {
@@ -245,6 +274,7 @@ class Session extends EventEmitter {
     this.meterTimer = setInterval(() => this.updateMeters(), 125);
     this.meterTimer.unref();
     this.code = room.roomCode;
+    if (room.managed) this.title = room.roomName;
     refresh();
     if (this.profile) {
       try {

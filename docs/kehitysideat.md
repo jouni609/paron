@@ -69,7 +69,18 @@ Tunniste ja `/history on` ovat vapaaehtoisia. Yksityisviestejä ei tallenneta.
 - Lainatut vastaukset, mainintailmoitukset, reaktiot, kirjoitusilmaisin,
   viestien muokkaus ja poisto sekä valinnainen paikallinen historia.
 
-## 4. Alpha.11 – huoneet ja oikeudet
+## 4. Alpha.11 – huoneet ja oikeudet (katselmoitavana)
+
+Luo hallittu huone aulassa komennolla `/host`. Tavallinen F2-huone
+toimii edelleen ilman omistajaa. Hallitussa huoneessa omistajan yhteys
+vahvistaa jäsenyyden. Omistajan poistuessa muiden väliset yhteydet
+lakkaavat välittämästä huoneen sisältöä, kun katkos havaitaan.
+Uusi omistaja ei peri oikeuksia automaattisesti.
+
+Käytä `/lock`, `/requests` ja `/approve nimi` pääsynhallintaan. `/ticket 15`
+luo 15 minuutin kutsun. `/channel pelit/sininen` rajaa äänen kanavaan,
+chat on yhteinen. `/counts` hakee suosikkien suuntaa antavat määrät
+vertaisverkosta. [Kaikki komennot ja rajat](../tui/README.md#hosted-rooms).
 
 - Suunnittele omistajan ja ylläpitäjien oikeuksien tarkistus vertaisverkossa.
   Määrittele myös, mitä tapahtuu omistajan poistuessa.

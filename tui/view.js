@@ -579,7 +579,18 @@ function panel(ui, app, status) {
     }
     list.slice(start, start + count).forEach((item, i) => {
       const active = i + start === app.favoriteIndex;
-      option(i + 4, active, item.name, active ? "Enter ↵" : "");
+      option(
+        i + 4,
+        active,
+        item.name,
+        (app.estimates?.has(item.code)
+          ? app.estimates.get(item.code) + "  "
+          : app.counting
+            ? "…  "
+            : item.lastCount
+              ? "Last " + item.lastCount + "  "
+              : "") + (active ? "Enter ↵" : ""),
+      );
       ui.click(i + 4, 0, w, () => {
         if (app.matchingFavorites[start + i] !== item) return;
         app.favoriteIndex = start + i;
@@ -653,13 +664,14 @@ function panel(ui, app, status) {
       { "Tab Mixer": "tab", "Tab Radar": "tab", "F Focus": "f" },
     );
   } else if (mode === "invite") {
-    const link = s.demo || !s.code ? s.code : invite(s.code);
+    const link =
+      s.demo || !s.code ? s.code : s.room?.managed?.link || invite(s.code);
     full(2, "Invite link", 3);
     wrap(link || "Connecting...", w - 4).forEach((v, i) => {
       full(3 + i, v, 5, 1);
       if (!s.demo && s.code) ui.click(3 + i, 2, cells(v), "c");
     });
-    if (!s.demo && s.code) {
+    if (!s.demo && s.code && !s.room?.managed) {
       full(6, "Legacy code", 3);
       wrap(s.code, w - 4).forEach((v, i) => full(7 + i, v, 2, 1));
     }
@@ -729,7 +741,7 @@ function render(app, cols, rows, depth = 24) {
         ? "Connected"
         : s.room?.recovering?.size
           ? "Reconnecting"
-          : "Waiting for peers"
+          : s.room?.managed?.status || "Waiting for peers"
       : s?.status || (app.options.demo ? "Demo" : "Lobby");
   if (cols < 38 || rows < 13) {
     const w = cols - 1,

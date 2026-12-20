@@ -303,6 +303,9 @@ function execute(app, cmd, arg) {
     return direct(s, p, text, true);
   }
   if (!s.audio?.running) throw Error("Voice unavailable");
+  if (s.room.managed && !s.room.managed.sameChannel(p)) {
+    throw Error("Join the same voice channel first");
+  }
   if (s.room.voiceTarget) throw Error("Use /hangup first");
   if (cmd === "answer") {
     const r = s.callRequest;

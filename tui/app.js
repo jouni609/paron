@@ -1,11 +1,12 @@
 const { Session, randomRoom } = require("./session");
 const { clean, names, filterText } = require("./screen");
 const rates = [24000, 48000, 96000];
-const { parseTarget, invite } = require("../lib/invite");
+const { parseTarget, invite, managedTarget } = require("../lib/invite");
 const { helpKey } = require("./help");
 const Hotkeys = require("./hotkeys");
 const social = require("./social");
-const extensions = [social];
+const hosting = require("./hosting");
+const extensions = [social, hosting];
 
 class App {
   constructor(options, paint, quit, save) {
@@ -39,7 +40,8 @@ class App {
           .filter(
             (item) =>
               typeof item?.name === "string" &&
-              /^[a-f0-9]{64}$/.test(item.code),
+              /^[a-f0-9]{64}$/.test(item.code) &&
+              (!item.link || !!managedTarget(item.link)),
           )
           .slice(0, 32)
       : [];
@@ -76,7 +78,12 @@ class App {
       if (this.favorites.length >= 32) {
         return s.log("", "Favorites full. Remove one with F4 in the lobby.");
       }
-      this.favorites.push({ code: s.code, name: s.title });
+      this.favorites.push({
+        code: s.code,
+        name: s.title,
+        link: s.room?.managed?.link,
+        lastCount: s.people.length,
+      });
     }
     if (this.persist() === false) return;
     s.log("", index >= 0 ? "Removed from favorites" : "Saved to favorites");
@@ -94,7 +101,7 @@ class App {
   copyInvite() {
     const s = this.session;
     if (!s?.code || s.demo) return;
-    this.copyText(invite(s.code), (ok) => {
+    this.copyText(s.room?.managed?.link || invite(s.code), (ok) => {
       if (this.session !== s || this.mode !== "invite") return;
       this.copyNotice = ok
         ? "Invite copied"
@@ -438,11 +445,15 @@ class App {
   }
   get extraCommands() {
     if (this.session?.demo || this.options.demo) return [];
-    return extensions.flatMap((ext) =>
-      Object.entries(ext[this.session ? "room" : "lobby"] || {}).map(
-        ([name, label]) => [name, label, "", ext],
-      ),
-    );
+    return extensions
+      .filter(
+        (ext) => !this.session || ext !== hosting || this.session.room?.managed,
+      )
+      .flatMap((ext) =>
+        Object.entries(ext[this.session ? "room" : "lobby"] || {}).map(
+          ([name, label]) => [name, label, "", ext],
+        ),
+      );
   }
   get commands() {
     const items = [
@@ -644,6 +655,11 @@ class App {
   async leave() {
     const s = this.session;
     if (!s) return;
+    const saved = this.favorites.find((f) => f.code === s.code);
+    if (saved && !s.demo) {
+      saved.lastCount = s.people.length;
+      this.persist();
+    }
     s.off("change", this.paint);
     if (this.onNetwork) {
       s.off("network", this.onNetwork);
@@ -673,7 +689,7 @@ class App {
     this.closing = closing;
     await closing;
   }
-  async join() {
+  async join(host = false) {
     this.lobbyIndex = -1;
     const name = this.name.trim();
     let target;
@@ -695,6 +711,7 @@ class App {
     }
     const s = (this.session = new Session(this.options.demo));
     s.profile = this.profile;
+    s.host = host;
     s.stereo = !this.options.mono;
     s.talkKey = this.talkKey;
     s.alerts = this.alerts;
@@ -1018,7 +1035,8 @@ class App {
         this.favoriteIndex = Math.max(0, Math.min(this.favoriteIndex, n - 2));
         this.persist();
       } else if (n && k === "return") {
-        this.target = list[this.favoriteIndex].code;
+        this.target =
+          list[this.favoriteIndex].link || list[this.favoriteIndex].code;
         this.focus = 1;
         this.mode = "lobby";
         delete this.cursor.target;

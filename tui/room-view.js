@@ -283,7 +283,9 @@ function roomView(ui, app, bottom, status, title) {
         ? (s.privateCall ? "CALL " : "WHISPER ") +
             s.room.voiceTarget.name +
             " · public chat"
-        : title,
+        : s.room?.managed?.local
+          ? s.room.managed.local.channel + " · " + title
+          : title,
       left - cells(logo),
     ),
     part(tools, tools.length, 3),
