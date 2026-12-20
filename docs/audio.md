@@ -2,6 +2,27 @@
 
 Use F5 in the lobby. Select each endpoint with Enter, arrows and Enter. Press T to save or start a local test with Enter on Test audio. M selects PCM or Opus. Press B with both devices selected to record once and play the original PCM and then the same take through Opus. Both versions use the same local output, with no voice gate or network. The three-second sample stays in memory. In a voice room, /audio switches devices and re-mutes the microphone. PortAudio is the default. When the included C mixer and gate module is present, Paron uses it automatically; set PARON_NATIVE_DSP=0 to force JavaScript or PARON_NATIVE_DSP=1 to require native DSP.
 
+## Live controls
+
+Press V for the mixer and Tab for stereo placement. The local gain stays
+between 0 and 200 percent. F reduces other voices to 30 percent of their
+individual settings until focus is cleared or the selected peer leaves.
+Manual stereo placement overrides the automatic seat, including for a solo
+voice. A restores automatic placement. Mono output ignores placement.
+
+The room samples the strongest RMS reading every 125 ms. Three consecutive
+readings above both 350 and the selected threshold trigger the muted-input
+warning for 1.5 seconds. This is a level check and can react to background
+noise. Muting still discards partial frames and stops encoding. Optional
+join and leave sounds are mixed directly into local playback.
+
+Press P in the device overview to preview a profile and T to apply it.
+On a stream error or four seconds of stalled PortAudio input or output,
+the session mutes the mic and stops global controls. It tries the saved
+pair after 1.5 seconds, then up to five more times at five-second intervals.
+Each attempt requires unique input and output matches by name and host API.
+Use F5 to choose devices if the driver cannot recover.
+
 ## Multi-peer listening test
 
 Run `npm run audio:network` from a source checkout with development dependencies. It starts an isolated HyperDHT on this machine, four sender processes and one listening TUI session. Every sender has a separate peer ID, clock and 48 kbps mono Opus encoder. Each broadcasts through Paron's normal room transport every 20 ms, including during silence. The sender processes exchange only control messages and counters with their parent. All voice packets travel over network sockets.

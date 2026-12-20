@@ -42,6 +42,20 @@ if (!fs.existsSync(path.join(runtime, "LICENSE"))) {
 }
 fs.rmSync(obj, { recursive: true, force: true });
 fs.cpSync(pa + "/src", obj + "/src", { recursive: true });
+// A disconnected output may never run another callback to drain its last
+// chunk. Bound only this drain wait, then let PortAudio close the stream.
+const chunks = obj + "/src/Chunks.h";
+const header = read(chunks);
+const bounded = header.replace(
+  /while\s*\(mCurChunk\)\s*\{\s*cv\.wait\(lk\);\s*\}/,
+  "cv.wait_for(lk, std::chrono::milliseconds(250), [this] { return !mCurChunk; });",
+);
+if (bounded === header) throw Error("Review naudiodon output drain");
+write(
+  chunks,
+  "// Modified by Paron to bound the output drain.\n#include <chrono>\n" +
+    bounded,
+);
 const context = obj + "/src/PaContext.cc";
 // Keep diagnostics off the alternate screen. Preserve the driver's error path.
 write(

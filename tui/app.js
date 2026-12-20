@@ -3,6 +3,7 @@ const { clean, names, filterText } = require("./screen");
 const rates = [24000, 48000, 96000];
 const { parseTarget, invite } = require("../lib/invite");
 const { helpKey } = require("./help");
+const Hotkeys = require("./hotkeys");
 
 class App {
   constructor(options, paint, quit, save) {
@@ -22,6 +23,10 @@ class App {
     }
     this.bitrate = rates.includes(options.bitrate) ? options.bitrate : 48000;
     this.volumeIndex = 0;
+    this.talkKey = Hotkeys.choices.includes(options.talkKey)
+      ? options.talkKey
+      : 8;
+    this.alerts = options.alerts === true;
     this.networkIndex = 0;
     this.compact = !!options.compact;
     this.favoriteIndex = 0;
@@ -53,6 +58,8 @@ class App {
       theme: this.theme,
       vad: this.vad,
       bitrate: this.bitrate,
+      talkKey: this.talkKey,
+      alerts: this.alerts,
       compact: this.compact,
       favorites: this.favorites,
     });
@@ -363,9 +370,29 @@ class App {
             ],
             ["sound", s.deaf ? "Enable sound" : "Silence sound"],
             ["volume", "Speaker levels"],
+            ["mixer", "Levels and focus"],
+            ["radar", "Stereo positioning"],
+            [
+              "alerts",
+              this.alerts
+                ? "Disable join/leave sounds"
+                : "Enable join/leave sounds",
+            ],
             ...(!s.demo && s.audio?.running && process.platform === "win32"
               ? [
-                  ["ptt", s.keys?.ptt ? "Stop global PTT" : "Global F8 talk"],
+                  [
+                    "ptt",
+                    s.keys?.ptt
+                      ? "Stop global PTT"
+                      : "Global F" + s.talkKey + " talk",
+                  ],
+                  [
+                    "ptm",
+                    s.keys?.ptm
+                      ? "Stop push to mute"
+                      : "Global F" + s.talkKey + " hold to mute",
+                  ],
+                  ["pttkey", "Change hold key (F" + s.talkKey + ")"],
                   ["hotkeys", s.keys ? "Disable hotkeys" : "Global F9/F10"],
                 ]
               : []),
@@ -495,6 +522,28 @@ class App {
       else if (selected === "audio") this.openDevices();
       else if (selected === "favorite") this.toggleFavorite();
       else if (selected === "compact") this.toggleCompact();
+      else if (selected === "mixer") this.mode = "volume";
+      else if (selected === "alerts") {
+        this.session.alerts = this.alerts = !this.alerts;
+        if (this.alerts && !this.session.deaf) this.session.audio?.notify(true);
+        this.session.log(
+          "",
+          "Join and leave sounds " + (this.alerts ? "on" : "off"),
+        );
+        this.persist();
+      } else if (selected === "pttkey") {
+        this.session.stopKeys();
+        const keys = Hotkeys.choices;
+        this.session.talkKey = this.talkKey =
+          keys[(keys.indexOf(this.talkKey) + 1) % keys.length];
+        this.session.log(
+          "",
+          "Hold key F" +
+            this.talkKey +
+            " · /pttkey to cycle · /ptt or /ptm to enable",
+        );
+        this.persist();
+      } else if (selected === "ptm") this.session.toggleKeys("ptm");
       else if (selected === "ptt") this.session.toggleKeys(true);
       else if (selected === "hotkeys") {
         if (this.session.keys) this.session.stopKeys();
@@ -594,6 +643,8 @@ class App {
     }
     const s = (this.session = new Session(this.options.demo));
     s.stereo = !this.options.mono;
+    s.talkKey = this.talkKey;
+    s.alerts = this.alerts;
     this.setting = 0;
     this.error = "";
     this.networkIndex = 0;
@@ -830,20 +881,24 @@ class App {
             (this.networkIndex + (k === "up" ? -1 : 1) + total) % total;
         }
       }
-    } else if (this.mode === "volume") {
+    } else if (this.mode === "volume" || this.mode === "radar") {
       const peers = s.people.slice(1);
       if (k === "escape" || k === "return") this.mode = this.back;
+      if (k === "tab") this.mode = this.mode === "volume" ? "radar" : "volume";
       if (peers.length) {
         const step = k === "up" ? -1 : k === "down" ? 1 : 0;
         this.volumeIndex = Math.max(
           0,
           Math.min(this.volumeIndex + step, peers.length - 1),
         );
+        const id = peers[this.volumeIndex].peerId;
+        if (cmd === "f") s.focus(id);
+        if (cmd === "a" && this.mode === "radar") s.setPan(id, undefined);
         if (k === "left" || k === "right") {
-          s.adjustVolume(
-            peers[this.volumeIndex].peerId,
-            k === "left" ? -10 : 10,
-          );
+          const delta = k === "left" ? -10 : 10;
+          if (this.mode === "radar") {
+            s.setPan(id, Math.round(s.pan(id) / 10) * 10 + delta);
+          } else s.adjustVolume(id, delta);
         }
       }
     } else if (this.mode === "settings") {

@@ -1,4 +1,8 @@
-Paron 0.1.0-alpha.7 | Windows x64
+Paron 0.1.0-alpha.9 | Windows x64
+V opens the mixer. F focuses a speaker. Tab opens stereo radar. A resets pan.
+P in F5 cycles device profiles. T applies. Recovery starts muted.
+/pttkey cycles the hold key. /ptt enables global talk, /ptm global mute.
+/alerts toggles local join and leave sounds. Muted levels are local only.
 Open paron.exe directly. If using the optional ZIP, extract the whole folder first.
 Choose a name, select each device with Enter and arrows. Use headphones.
 Enter on Test audio records three seconds locally. T saves. Esc skips audio.

@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.9 · Windows preview
 
+- Add a live mic meter, sustained muted-input warning, peer levels and a call timer. Muted audio stays local.
+- Open the mixer with V or `/mixer`. Press F to focus a voice or Tab for `/radar` and adjust stereo placement.
+- Save three device profiles. Retry the same pair muted after a disconnect. Bound the Windows playback queue drain when a device stops responding.
+- Choose F7, F8, F11 or F12 for global push-to-talk or push-to-mute. Enable optional local join and leave sounds with `/alerts`.
+
+- Repeat peer discovery after joining so simultaneous arrivals can exchange voice and chat with each other even when the first lookup finds only the existing participant.
 - Spread incoming voices across stereo headphones in the TUI, with mono fallback and a `--mono` option.
 - Select a stereo device to hear independent network senders with `npm run audio:network`. Save the received mix and per-peer counters, or use `--record-only` for silent tests.
 

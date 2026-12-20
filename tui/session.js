@@ -17,11 +17,72 @@ class Session extends EventEmitter {
     this.vad = 150;
     this.deaf = false;
     this.volumes = new Map();
+    this.pans = new Map();
+    this.focusId = null;
+    this.talkKey = 8;
+    this.alerts = false;
+    this.levels = new Map();
+    this.peaks = new Map();
+    this.warningUntil = 0;
+    this.started = null;
     this.bitrate = 48000;
     this.code = "";
   }
   changed() {
     if (!this.closed) this.emit("change");
+  }
+  get duration() {
+    if (this.started === null) return "";
+    const seconds = Math.max(0, Math.floor((Date.now() - this.started) / 1000));
+    return [
+      Math.floor(seconds / 3600),
+      Math.floor(seconds / 60) % 60,
+      seconds % 60,
+    ]
+      .map((n) => String(n).padStart(2, "0"))
+      .join(":");
+  }
+  updateMeters() {
+    const now = Date.now();
+    const audio = this.audio;
+    if (
+      audio?.running &&
+      audio.backend?.name === "portaudio" &&
+      audio.clock.now() - Math.min(audio.lastCapture, audio.lastPlayback) > 4000
+    ) {
+      audio.emit("error", new Error("Audio device stopped responding."));
+    }
+    const duration = this.duration;
+    let dirty = duration !== this.lastDuration;
+    this.lastDuration = duration;
+    for (const { peerId } of this.people) {
+      const rms = this.peaks.get(peerId) || 0;
+      const level = Math.max(
+        0,
+        Math.min(12, Math.round(12 + 4 * Math.log10((rms || 1) / 32768))),
+      );
+      if (level !== (this.levels.get(peerId) || 0)) dirty = true;
+      this.levels.set(peerId, level);
+    }
+    const loud =
+      this.mic === "Muted" &&
+      this.canSend &&
+      !this.keys?.ptt &&
+      !this.keys?.ptm &&
+      this.peaks.get(this.room.peerId) > Math.max(350, this.vad);
+    this.loudTicks = loud ? (this.loudTicks || 0) + 1 : 0;
+    if (this.loudTicks >= 3) this.warningUntil = now + 1500;
+    const warning = this.warningUntil > now;
+    if (this.warning !== warning) dirty = true;
+    this.warning = warning;
+    this.peaks.clear();
+    if (dirty) this.changed();
+  }
+  meter(id, width) {
+    const level =
+      this.demo && this.active.has(id) ? 8 : this.levels.get(id) || 0;
+    const filled = Math.ceil((level * width) / 12);
+    return "▰".repeat(filled) + "·".repeat(width - filled);
   }
   log(name, text, mine = false) {
     const time = new Date().toTimeString().slice(0, 5);
@@ -87,17 +148,17 @@ class Session extends EventEmitter {
     const room = (this.room = new Room({ name, isMuted: true, bootstrap }));
     const refresh = () => {
       this.people = room.getMembers();
+      if (this.people.length === 1) this.started = null;
+      else this.started ??= Date.now();
       this.syncCapture();
       this.changed();
     };
     room.on("peer-join", (p) => {
       if (p.restored) {
         this.audio?.removePeer(p.peerId);
-        const volume = this.volumes.get(p.peerId);
-        if (volume !== undefined) {
-          this.audio?.mixer.volume(p.peerId, volume / 100);
-        }
       }
+      this.applyMix(p.peerId);
+      if (this.alerts && !this.deaf && !p.restored) this.audio?.notify(true);
       refresh();
       this.log("", p.name + (p.restored ? " reconnected" : " joined"));
     });
@@ -106,10 +167,18 @@ class Session extends EventEmitter {
         this.keys.waitForRelease = true;
         this.setTalking(false);
       }
-      if (!room.recovering.has(p.peerId)) this.volumes.delete(p.peerId);
+      if (this.keys?.ptm && !room.peers.size) this.keys.restoreMic = false;
+      if (this.alerts && !this.deaf && !this.closed) this.audio?.notify(false);
+      if (!room.recovering.has(p.peerId)) {
+        this.volumes.delete(p.peerId);
+        this.pans.delete(p.peerId);
+      }
+      this.levels.delete(p.peerId);
+      this.peaks.delete(p.peerId);
       this.clearSpeak(p.peerId);
       this.audio?.removePeer(p.peerId);
       refresh();
+      if (this.focusId === p.peerId) this.focus(null);
       this.log(
         "",
         p.name + (room.recovering.has(p.peerId) ? " disconnected" : " left"),
@@ -121,6 +190,7 @@ class Session extends EventEmitter {
     room.on("network", () => this.emit("network"));
     room.on("recovery-expired", (id) => {
       this.volumes.delete(id);
+      this.pans.delete(id);
       this.changed();
     });
     room.on("audio", ({ peerId, data, target }) => {
@@ -137,12 +207,14 @@ class Session extends EventEmitter {
     await room.join(target);
     if (this.closed) return;
     this.status = "Joined";
+    this.meterTimer = setInterval(() => this.updateMeters(), 125);
+    this.meterTimer.unref();
     this.code = room.roomCode;
     this.mic = "Text only";
     if (!textOnly) this.openAudio();
     this.changed();
   }
-  openAudio(preferences) {
+  openAudio(preferences, recovering = false) {
     const room = this.room;
     const Audio = require("../lib/audio");
     const audio = (this.audio = new Audio({
@@ -153,32 +225,83 @@ class Session extends EventEmitter {
       isMuted: true,
       vadThreshold: this.vad,
     }));
+    audio.on("level", (id, rms) => {
+      id ??= room.peerId;
+      if (rms > (this.peaks.get(id) || 0)) this.peaks.set(id, rms);
+    });
     audio.on("opus", (data) => {
-      if (this.keys?.ptt) this.keys.poll();
+      if (this.keys?.ptt || this.keys?.ptm) this.keys.poll();
       if (this.closed || room.isMuted || this.audio !== audio) return;
       this.speak(room.peerId);
       room.broadcastAudio(data);
     });
     audio.on("warn", (msg) => this.log("", msg));
     audio.on("error", (err) => {
-      if (this.closed || this.audio !== audio) return;
+      if (this.closed || this.audio !== audio || audio.failed) return;
+      audio.failed = true;
+      const retry =
+        audio.running && audio.preferences?.input && audio.preferences?.output;
       this.stopKeys();
       this.mic = "Audio error";
       room.setMute(true);
       audio.stop();
-      this.log("", err.message);
+      if (!recovering || retry) {
+        this.log("", err.message + " F5 to select devices.");
+      }
+      if (retry) this.scheduleRecovery(audio, 0);
     });
     if (!audio.start()) return false;
     this.mic = "Muted";
-    for (const [id, level] of this.volumes) audio.mixer.volume(id, level / 100);
+    for (const id of new Set([
+      ...this.volumes.keys(),
+      ...this.pans.keys(),
+      ...this.people.slice(1).map((p) => p.peerId),
+    ])) {
+      this.applyMix(id);
+    }
     this.changed();
     return true;
+  }
+  scheduleRecovery(audio, attempt) {
+    clearTimeout(this.retryTimer);
+    if (this.closed || this.audio !== audio || attempt >= 6) {
+      if (!this.closed && this.audio === audio) {
+        this.log("", "Audio still unavailable. Press F5 to select devices.");
+      }
+      return;
+    }
+    this.retryTimer = setTimeout(
+      async () => {
+        if (this.closed || this.audio !== audio || this.switching) return;
+        try {
+          await audio.close();
+          if (this.closed || this.audio !== audio || this.switching) return;
+          // Audio.start resolves both saved names and host APIs against fresh IDs.
+          if (this.openAudio(audio.preferences, true)) {
+            this.log(
+              "",
+              "Audio restored · Mic muted · " +
+                audio.preferences.input.name +
+                " / " +
+                audio.preferences.output.name,
+            );
+            return;
+          }
+        } catch {
+          if (this.closed || this.audio !== audio) return;
+        }
+        this.scheduleRecovery(this.audio, attempt + 1);
+      },
+      attempt === 0 ? 1500 : 5000,
+    );
+    this.retryTimer.unref();
   }
   async switchDevices(preferences) {
     if (this.closed || !this.audio || this.switching) {
       throw new Error("Audio unavailable");
     }
     const previous = this.audio;
+    clearTimeout(this.retryTimer);
     this.stopKeys();
     this.switching = true;
     this.previousAudio = previous;
@@ -206,7 +329,11 @@ class Session extends EventEmitter {
   }
   toggleSound() {
     this.deaf = !this.deaf;
-    if (this.deaf) this.audio?.mixer.flush();
+    if (this.deaf && this.audio) {
+      this.audio.click = null;
+      this.audio.mixer.flush();
+    }
+    this.changed();
   }
   get micLabel() {
     if (!this.keys?.ptt) return this.mic;
@@ -214,7 +341,7 @@ class Session extends EventEmitter {
       ? "Locked"
       : this.mic === "On"
         ? "Talking"
-        : "Hold F8";
+        : "Hold F" + this.talkKey;
   }
   stopKeys() {
     if (!this.keys) return;
@@ -224,25 +351,69 @@ class Session extends EventEmitter {
     this.audio?.setVAD(this.vad);
     this.changed();
   }
-  toggleKeys(ptt, read) {
+  toggleKeys(mode, read) {
     if (!this.audio?.running || this.closed) return;
-    const disable = this.keys?.ptt === ptt;
+    const disable =
+      this.keys &&
+      (mode === "ptm"
+        ? this.keys.ptm
+        : !this.keys.ptm && this.keys.ptt === mode);
     this.stopKeys();
     if (disable) return;
-    if (ptt) this.setTalking(false);
+    if (mode === true) this.setTalking(false);
     try {
-      this.keys = new Hotkeys(this, ptt, read);
-      if (ptt) {
+      this.keys = new Hotkeys(this, mode, read);
+      if (mode === true) {
         this.audio.setVAD(0);
       }
+      if (mode === "ptm") this.keys.poll();
+      if (!this.keys) return;
       this.log(
         "",
-        (ptt ? "F8 hold to talk   " : "") + "F9 mute   F10 sound   (global)",
+        (mode
+          ? "F" +
+            this.talkKey +
+            (mode === "ptm" ? " hold to mute   " : " hold to talk   ")
+          : "") + "F9 mute   F10 sound   (global)",
       );
     } catch {
       this.stopKeys();
+      this.setTalking(false);
       this.log("", "Windows hotkeys unavailable. Check the native keys build.");
     }
+  }
+  applyMix(id) {
+    const mixer = this.audio?.mixer;
+    if (!mixer) return;
+    const gain = (this.volumes.get(id) ?? 100) / 100;
+    const duck = this.focusId !== null && this.focusId !== id;
+    if (duck || this.volumes.has(id) || mixer.inputs.has(id)) {
+      mixer.volume(id, duck ? gain * 0.3 : gain);
+    }
+    if (this.pans.has(id)) mixer.pan(id, this.pans.get(id) / 100);
+  }
+  focus(id) {
+    this.focusId = id === this.focusId ? null : id;
+    for (const p of this.people.slice(1)) this.applyMix(p.peerId);
+    this.changed();
+  }
+  pan(id) {
+    return (
+      this.pans.get(id) ??
+      Math.round(
+        100 *
+          (this.audio?.mixer.position(this.audio.mixer.inputs.get(id)) ?? 0),
+      )
+    );
+  }
+  setPan(id, value) {
+    if (value === undefined) this.pans.delete(id);
+    else this.pans.set(id, Math.min(100, Math.max(-100, value)));
+    this.audio?.mixer.pan(
+      id,
+      value === undefined ? undefined : this.pans.get(id) / 100,
+    );
+    this.changed();
   }
   adjustVolume(id, delta) {
     const percent = Math.max(
@@ -250,10 +421,18 @@ class Session extends EventEmitter {
       Math.min(200, (this.volumes.get(id) ?? 100) + delta),
     );
     this.volumes.set(id, percent);
-    this.audio?.mixer.volume(id, percent / 100);
+    this.applyMix(id);
     this.changed();
   }
   mute() {
+    if (
+      this.keys?.ptm &&
+      (this.keys.restoreMic || (this.keys.previous & 1) !== 0)
+    ) {
+      this.keys.restoreMic = false;
+      this.setTalking(false);
+      return;
+    }
     if (this.keys?.ptt) {
       this.keys.locked = !this.keys.locked;
       this.keys.waitForRelease = true;
@@ -268,6 +447,8 @@ class Session extends EventEmitter {
     if ((this.mic === "On") === open) return;
     const muted = !open;
     this.mic = muted ? "Muted" : "On";
+    this.warningUntil = this.loudTicks = 0;
+    this.warning = false;
     if (muted) this.audio?.setMute(true);
     this.room?.setMute(muted);
     if (this.people[0]) this.people[0].isMuted = muted;
@@ -284,6 +465,8 @@ class Session extends EventEmitter {
   }
   async close() {
     if (this.closed) return;
+    clearInterval(this.meterTimer);
+    clearTimeout(this.retryTimer);
     this.stopKeys();
     this.closed = true;
     for (const timer of this.activeTimers.values()) clearTimeout(timer);

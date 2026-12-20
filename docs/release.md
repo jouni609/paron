@@ -18,8 +18,8 @@ foreach ($line in Get-Content dist/SHA256SUMS.txt) {
 }
 git push origin main
 # After green CI and the manual checks
-git tag -a v0.1.0-alpha.7 -m "Paron Windows alpha 7"
-git push origin v0.1.0-alpha.7
+git tag -a v0.1.0-alpha.9 -m "Paron Windows alpha 9"
+git push origin v0.1.0-alpha.9
 ```
 
 The stress harness runs one synthetic encoder, one decoder per remote participant and a JS mixer at 20 ms intervals. The lobby and single-user steps exercise idle objects. Set PARON_SECONDS to increase the time per scenario. RSS includes earlier scenarios in the same process. This excludes real hardware, network traffic and the launcher. Monitor long runs separately for resource growth.

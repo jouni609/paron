@@ -156,6 +156,33 @@ test("global controls act on key edges and stop on leave", async (t) => {
   t.is(s.mic, "Muted");
 });
 
+test("hold to mute restores only a previously open mic and respects manual mute", async (t) => {
+  const s = voice();
+  let mask = 0;
+  s.talkKey = 11;
+  s.toggleKeys("ptm", () => mask);
+  const poll = (value) => {
+    mask = value;
+    s.keys.poll();
+  };
+  poll(1);
+  t.ok(s.audio.isMuted);
+  poll(0);
+  t.is(s.mic, "On");
+  poll(1);
+  s.mute();
+  poll(0);
+  t.is(s.mic, "Muted");
+  poll(1);
+  poll(0);
+  t.is(s.mic, "Muted");
+  s.mute();
+  poll(1);
+  poll(2);
+  t.is(s.mic, "Muted");
+  await s.close();
+});
+
 test("PTT activation fails muted if the native helper cannot start", async (t) => {
   const s = voice();
   s.toggleKeys(true, () => {

@@ -41,14 +41,17 @@ Resize to at least 38 by 13 for full controls.
 
 ## Windows hotkeys
 
-The optional Node-API module checks only F8, F9 and F10 while enabled
+The optional Node-API module checks only the chosen hold key, F9 and F10 while enabled
 in a live voice room. They act globally even with another app focused.
 The keys are not reserved and other programs can react to them too.
 Use /hotkeys to enable F9 microphone toggle and F10 sound toggle.
-Use /ptt to start muted, hold F8 to talk, and release to mute. F9 or M
-locks or unlocks PTT. Release and press F8 again after unlocking.
+Use /pttkey to cycle F8 (default), F7, F11 and F12. Changing the key stops active global controls.
+Use /ptt to start muted, hold the key to talk, and release to mute. F9 or M
+locks or unlocks PTT. Release and press the key again after unlocking.
+Use /ptm to temporarily mute an open mic while holding the same key. M or F9
+while held cancels automatic reopening. A previously muted mic stays muted.
 PTT bypasses the voice threshold. Leaving PTT restores the threshold
-and mutes the mic. /hotkeys disables either mode when active. Leaving
+and mutes the mic. /hotkeys disables any active global controls. Leaving
 the room or switching devices disables the controls.
 
 Build from the project root using CMake, Ninja, a Windows compiler
@@ -122,17 +125,29 @@ when someone connects. Muting discards any partial microphone frame.
 Live settings are written to `~/.paron/tui.json` when closing settings.
 The theme, threshold and outgoing Opus bitrate are saved. The demo keeps changes in memory.
 Use **S** to select 24, 48 (default) or 96 kbps. All use 20 ms frames.
-Press **V** or choose **/volume** for local listening levels. Select a
+Press **V** or choose **/mixer** or **/volume** for local listening levels. Select a
 person with Up/Down, then adjust with Left/Right from 0% (muted) to 200%.
 Levels reset on normal departure. After a sudden disconnect they are held
 for 30 seconds for the same peer ID. **D** clears pending mixer frames.
+**F** focuses the selected speaker by multiplying everyone else's volume by 0.3.
+Press **F** on the focused name again to restore the mix. **Tab** toggles
+between levels and **/radar**. Adjust stereo placement with the arrows
+or click the bar. **A** restores automatic placement. Mono output ignores placement.
+
+The room clock runs while at least one peer is connected. The meters show
+input level before the voice gate and decoded levels before volume controls.
+Sustained input while muted can trigger a local warning, including from
+background noise. No muted frames are encoded. Hold modes suppress warnings.
+**/alerts** toggles short local join and leave sounds, off by default.
+
 A threshold of zero transmits continuously when unmuted. The talk label
 indicates recent audio packets, including silence in continuous mode.
 
 ## Boundaries
 
 - **main.js** owns flags, preferences, alternate screen and cleanup. It combines
-  events in the same event-loop turn into one paint. There is no frame timer.
+  events in the same event-loop turn into one paint. A live session checks
+  for changes to levels and duration every 125 ms.
 - **terminal.js** translates Node key events into common actions.
   **mouse.js** associates clicks and wheel events with visible cells in the last displayed frame.
   The ANSI writer compares complete rows and emits changed rows in one write. Pointer movement reuses the rendered frame. If terminal writes back up, only the latest state is drawn after the stream drains.
@@ -168,7 +183,10 @@ output and apply with **T**. The room stays connected. The two streams
 restart muted and Paron attempts to restore the previous pair on failure.
 Press **M** in the room to unmute. The local recording test is limited to
 the lobby and standalone tool. Demo and text-only sessions do not open devices.
-Device removal during calls still requires manual reselection.
+Press **P** on the device overview to preview one of three profiles. **T**
+saves the selected pair and makes it the default. After a device error
+Paron retries a saved pair muted when both names and host APIs match uniquely.
+Use **F5** for manual selection if the devices do not return.
 
 The connection line shows RTT for one peer or the maximum measured RTT across peers. Missing measurements are skipped, with `--` when none are available. Voice sessions also show the configured outgoing Opus bitrate and, when space permits, the voice route. **Mixed routes** means some peers use datagrams and others use streams. The demo has no network measurements.
 

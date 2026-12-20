@@ -93,6 +93,21 @@ function shortcuts(app) {
         "Silence incoming sound without changing your microphone.",
       ],
       ["Speaker levels", "V", "Adjust one person's local volume with ← and →."],
+      [
+        "Mixer",
+        "/mixer",
+        "Use F to focus a speaker or restore the mix. Tab switches to stereo radar.",
+      ],
+      [
+        "Stereo radar",
+        "/radar",
+        "Move the selected voice with ← and →. A restores automatic placement.",
+      ],
+      [
+        "Join / leave",
+        "/alerts",
+        "Toggle local join and leave sounds. Off by default.",
+      ],
     );
   }
   if (s.demo) {
@@ -128,7 +143,21 @@ function shortcuts(app) {
           [
             "Push to talk",
             "/ptt",
-            "Hold F8 to talk. F9 toggles the lock. These keys work outside Paron.",
+            "Hold F" +
+              s.talkKey +
+              " to talk. F9 toggles the lock. These keys work outside Paron.",
+          ],
+          [
+            "Push to mute",
+            "/ptm",
+            "Hold F" +
+              s.talkKey +
+              " to mute while speaking. F9 or M cancels automatic reopening.",
+          ],
+          [
+            "Hold key",
+            "/pttkey",
+            "Cycle F8, F7, F11 and F12. Changing the key disables active global controls.",
           ],
           [
             "Global shortcuts",

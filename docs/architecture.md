@@ -4,6 +4,15 @@ The Windows launcher locates runtime/node.exe and tui/main.js relative to itself
 
 Room names map to a SHA-256 topic. Hyperswarm discovers peers through a distributed hash table and establishes encrypted streams. Protomux carries chat, presence and the fallback audio stream. Each speaker sends a copy to each connected peer. There is no central account or mixing service. The invite checksum detects typos only.
 
+Simultaneous joiners can all discover an existing member before their own
+announcements are visible to one another. After the initial lookup, Paron
+refreshes discovery twice, even if a peer is already connected. It waits
+500 ms and then 3 seconds, each with up to 250 ms of random jitter, measured
+from completion of the previous lookup. Leaving cancels pending retries.
+Hyperswarm continues its normal discovery after this initial window.
+The room has no authoritative roster. Connected means at least one peer
+is reachable, and restrictive networks can still prevent individual links.
+
 ## Connection quality
 
 The v1 handshake negotiates timing per connection. Only when both clients

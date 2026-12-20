@@ -3,8 +3,79 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { EventEmitter } = require("node:events");
+const { setTimeout: wait } = require("node:timers/promises");
+const { Session, randomRoom } = require("../tui/session");
+const Codec = require("../lib/codec");
 const run = require("../scripts/network-call");
 const createTestnet = require("hyperdht/testnet");
+
+test("simultaneous joiners all receive one another's speech and chat", async (t) => {
+  const net = await createTestnet(3);
+  const code = randomRoom();
+  const backend = {
+    stereo: true,
+    open() {
+      return Object.assign(new EventEmitter(), {
+        start() {},
+        quit() {},
+        write: () => true,
+      });
+    },
+  };
+  const users = Array.from("ABCD", (name) => ({
+    name,
+    session: new Session(false, backend),
+    mixed: new Set(),
+    chat: new Set(),
+  }));
+  t.teardown(async () => {
+    await Promise.all(users.map(({ session }) => session.close()));
+    await net.destroy();
+  });
+  async function join({ name, session, mixed, chat }) {
+    await session.start(name, code, true, net.bootstrap);
+    t.ok(session.openAudio(null));
+    session.audio.mixer.onMixedFrame = (id, pcm) => {
+      if (Codec.calculateRMS(pcm) > 150) mixed.add(id);
+    };
+    session.room.on("chat", ({ peerId }) => chat.add(peerId));
+  }
+  await join(users[0]);
+  await Promise.all(users.slice(1).map(join));
+
+  // Seeing the first participant is insufficient. Every pair needs a link.
+  const deadline = performance.now() + 8000;
+  while (users.some(({ session }) => session.room.peers.size < 3)) {
+    if (performance.now() >= deadline) break;
+    await wait(25);
+  }
+  for (const { session, name } of users) {
+    t.is(session.room.peers.size, 3, name + " connected to everyone");
+    session.setTalking(true);
+    session.send(name);
+  }
+  const frame = Buffer.alloc(1920);
+  for (let i = 0; i < frame.length; i += 2) {
+    frame.writeInt16LE(((i * 7919) % 8192) - 4096, i);
+  }
+  for (let i = 0; i < 10; i++) {
+    for (const { session } of users) session.audio.ai.emit("data", frame);
+    await wait(20);
+  }
+  const drain = performance.now() + 2000;
+  while (users.some(({ mixed, chat }) => mixed.size < 3 || chat.size < 3)) {
+    if (performance.now() >= drain) break;
+    await wait(25);
+  }
+  for (const user of users) {
+    const others = users
+      .filter((u) => u !== user)
+      .map((u) => u.session.room.peerId)
+      .sort();
+    t.alike([...user.mixed].sort(), others, user.name + " mixed all voices");
+    t.alike([...user.chat].sort(), others, user.name + " received all chats");
+  }
+});
 
 test("independent network senders reach the live Session stereo output", async (t) => {
   const output = fs.mkdtempSync(path.join(os.tmpdir(), "paron-call-"));

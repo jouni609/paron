@@ -60,6 +60,74 @@ test("stereo seats spread mono PCM without moving voices during pauses", (t) => 
   t.alike(samples(100).slice(-2), [1000, 1000]);
 });
 
+test("manual stereo position works for a single voice and clears smoothly", (t) => {
+  const mixer = new Mixer(4);
+  mixer.stereo = true;
+  for (const [pan, left, right] of [
+    [-1, 1414, 0],
+    [1, 0, 1414],
+    [undefined, 1000, 1000],
+  ]) {
+    mixer.pan("voice", pan);
+    mixer.push("voice", frame(1000, 4), 0);
+    const output = mixer.read(20);
+    t.is(output.readInt16LE(4), left);
+    t.is(output.readInt16LE(6), right);
+  }
+  require("node:assert/strict").throws(() => mixer.pan("voice", 2), RangeError);
+});
+
+test("mixer and radar preserve levels and draft across local focus changes", async (t) => {
+  const app = new App(
+    { demo: true, target: "Room" },
+    () => {},
+    () => {},
+    () => {},
+  );
+  await app.join();
+  const s = app.session;
+  s.audio = { mixer: new Mixer(1920), close() {} };
+  s.adjustVolume(2, 50);
+  s.adjustVolume(3, -100);
+  for (const k of ["return", "x", "palette", ..."mixer", "return", "f"]) {
+    app.key(k);
+  }
+  t.is(app.mode, "volume");
+  t.is(s.focusId, 1);
+  t.ok(Math.abs(s.audio.mixer.inputs.get(2).gain - 0.45) < 0.00001);
+  t.is(s.audio.mixer.inputs.get(3).gain, 0);
+  for (const k of ["f", "tab", "left"]) app.key(k);
+  t.is(s.audio.mixer.inputs.get(2).gain, 1.5);
+  t.is(app.mode, "radar");
+  t.is(s.pan(1), -10);
+  t.is(s.audio.mixer.inputs.get(1).pan, -0.1);
+  app.key("a");
+  t.absent(s.pans.has(1));
+  app.key("escape");
+  t.is(app.mode, "chat");
+  t.is(app.draft, "x");
+  await app.leave();
+});
+
+test("local clicks leave shared silence and voice queues untouched", (t) => {
+  const audio = new Audio();
+  audio.running = true;
+  audio.backend = { deviceClock: true };
+  audio.mixer.stereo = true;
+  const silence = Buffer.alloc(1920);
+  t.is(audio.withClick(silence), silence);
+  for (const joined of [true, false]) {
+    audio.notify(joined);
+    const block = audio.withClick(silence);
+    t.ok(block.some(Boolean));
+    t.absent(silence.some(Boolean));
+    t.is(audio.mixer.inputs.size, 0);
+    for (let i = 0; i < 5; i++) audio.withClick(silence);
+    t.absent(audio.click);
+  }
+  audio.stop();
+});
+
 test("bounded queue, stale expiry, volume and flush", (t) => {
   const m = new Mixer(2);
   for (let i = 1; i <= 9; i++) m.push("A", frame(i, 2), 0);

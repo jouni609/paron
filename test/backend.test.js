@@ -41,6 +41,101 @@ test("saved routes follow device names and reject ambiguous or missing matches",
   fs.unlinkSync(file);
   fs.rmdirSync(dir);
 });
+test("profiles preview separate device pairs and only T selects a new default", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paron-profiles-"));
+  t.teardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const prefs = store(path.join(dir, "audio.json"));
+  const { input, output } = endpoints();
+  const extra = { ...input, name: "USB", id: 2 };
+  prefs.save(input, output);
+  const panel = new MicTest(
+    () => {},
+    () => {},
+    { getDevices: () => [input, output, extra] },
+    { store: prefs },
+  );
+  panel.key("p");
+  t.is(panel.slot, 1);
+  t.absent(panel.selected[0]);
+  panel.selected = [extra, output];
+  await panel.key("t");
+  t.is(prefs.read().input.name, "USB");
+  panel.key("p");
+  panel.key("p");
+  t.is(panel.selected[0].name, "Input");
+  t.is(prefs.read().slot, 1);
+  await panel.key("t");
+  t.is(prefs.read().slot, 0);
+  t.is(prefs.read().profiles[1].input.name, "USB");
+});
+
+test("muted level warning never sends audio and device recovery stays muted", async (t) => {
+  const { input, output } = endpoints();
+  let devices = [input, output];
+  const backend = {
+    devices: () => devices,
+    open: () =>
+      Object.assign(new EventEmitter(), {
+        start() {},
+        quit() {},
+        write() {
+          return true;
+        },
+      }),
+  };
+  const s = new Session(false, backend);
+  t.teardown(() => s.close());
+  const sent = [];
+  s.people = [{ peerId: "self", isSelf: true }, { peerId: "peer" }];
+  s.status = "Joined";
+  s.started = Date.now() - 65000;
+  s.room = {
+    peerId: "self",
+    isMuted: true,
+    setMute(m) {
+      this.isMuted = m;
+      s.syncCapture();
+    },
+    broadcastAudio(data) {
+      sent.push(data);
+    },
+    leave() {},
+  };
+  t.ok(s.openAudio({ input, output }));
+  t.is(s.duration, "00:01:05");
+  for (let i = 0; i < 4; i++) {
+    s.audio.ai.emit("data", Buffer.alloc(1920, 12));
+    s.updateMeters();
+  }
+  t.ok(s.warning);
+  t.ok(s.levels.get("self") > 0);
+  t.is(sent.length, 0);
+  s.mute();
+  t.absent(s.warning);
+  s.audio.ai.emit("data", Buffer.alloc(1920, 12));
+  t.is(sent.length, 1);
+  s.audio.receiveOpus("peer", sent[0]);
+  s.updateMeters();
+  t.ok(s.levels.get("peer") > 0);
+  s.setPan("peer", 70);
+  const original = s.audio;
+  original.ai.emit("error", Error("USB lost"));
+  s.retryTimer.ref();
+  t.ok(s.room.isMuted);
+  t.absent(original.running);
+  devices = [{ ...input, id: 12 }, output];
+  const signal = AbortSignal.timeout(5000);
+  while (!s.audio.running) {
+    await require("node:events").once(s, "change", { signal });
+  }
+  t.is(s.audio.inputDeviceId, 12);
+  t.ok(s.audio.isMuted);
+  t.is(s.audio.mixer.inputs.get("peer").pan, 0.7);
+  t.is(s.mic, "Muted");
+  s.audio.ai.emit("data", Buffer.alloc(1920, 12));
+  t.is(sent.length, 1);
+});
+
 test("PortAudio adapter maps 10ms blocks and 20ms stream watermarks to correct device ids", (t) => {
   const backend = portAudio({
     AudioIO: class {

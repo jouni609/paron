@@ -128,6 +128,8 @@ const app = new App(
     theme: values.theme || settings.theme,
     vad: settings.vad,
     bitrate: settings.bitrate,
+    talkKey: settings.talkKey,
+    alerts: settings.alerts === true,
   },
   paint,
   quit,

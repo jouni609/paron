@@ -34,6 +34,7 @@ class AudioSettings {
     this.focus = options.onPlayback ? 1 : 0;
     this.options = options;
     this.store = options.store ?? (Engine === Audio ? devices.store() : null);
+    this.slot = 0;
     this.raw = false;
     this.selected = [];
     this.closing = null;
@@ -42,6 +43,7 @@ class AudioSettings {
     try {
       const saved = this.store?.read();
       if (saved) {
+        if ([1, 2].includes(saved.slot)) this.slot = saved.slot;
         if (options.onPlayback) {
           const matches = this.lists[1].filter(
             (d) =>
@@ -85,6 +87,28 @@ class AudioSettings {
       terms.every((t) => describe(d).toLowerCase().includes(t)),
     );
   }
+  cycleProfile() {
+    this.slot = (this.slot + 1) % 3;
+    this.selected = [];
+    this.refresh();
+    this.focus = 0;
+    try {
+      const data = this.store.read();
+      const pair =
+        data?.profiles?.[this.slot] ??
+        (!this.slot && !data?.profiles ? data : null);
+      if (pair) {
+        const ids = devices.resolve(this.devices, pair);
+        this.selected = this.lists.map((list, i) =>
+          list.find((d) => d.id === ids[i]),
+        );
+        this.message = "T to apply this profile.";
+      } else this.message = "Empty profile. Select devices and press T.";
+    } catch (err) {
+      this.message = err.message;
+    }
+    this.paint();
+  }
   key(k) {
     if (typeof k !== "string") return;
     if (k === "interrupt") {
@@ -96,6 +120,14 @@ class AudioSettings {
       return;
     }
     if (this.busy) return;
+    if (
+      k.toLowerCase() === "p" &&
+      this.index === null &&
+      this.store?.profiles &&
+      !this.options.onPlayback
+    ) {
+      return this.cycleProfile();
+    }
     if (this.index !== null) {
       if (k === "/" && this.filter === null) {
         this.filter = "";
@@ -183,7 +215,8 @@ class AudioSettings {
       const prefs = { input, output };
       devices.resolve(this.devices, prefs);
       if (this.options.live) await this.options.live.switchDevices(prefs);
-      this.store?.save(input, output);
+      if (this.store?.profiles) this.store.save(input, output, this.slot);
+      else this.store?.save(input, output);
       this.options.onSave?.();
       this.message = "Saved. These devices will be used for calls.";
     } catch (e) {
@@ -426,6 +459,20 @@ class AudioSettings {
       2,
     );
     row(1, "─".repeat(w - 4), false, 7);
+    if (
+      this.store?.profiles &&
+      this.index === null &&
+      !this.audio &&
+      !this.options.onPlayback
+    ) {
+      row(
+        1,
+        "P  Profile " + (this.slot + 1) + " / 3  " + "─".repeat(w - 22),
+        false,
+        5,
+      );
+      click(1, 2, 16, "p");
+    }
     if (this.index !== null) {
       const list = this.matches;
       const searching = this.filter !== null;

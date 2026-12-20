@@ -2,3 +2,8 @@ LIBRARY node.exe
 EXPORTS
 napi_create_int32
 napi_define_properties
+napi_get_cb_info
+napi_get_value_int32
+napi_throw_range_error
+napi_get_boolean
+napi_set_named_property

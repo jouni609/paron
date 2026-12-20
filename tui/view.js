@@ -470,13 +470,14 @@ function panel(ui, app, status) {
       ...actions,
     });
   };
-  if (["settings", "volume", "favorites", "network"].includes(mode)) {
+  if (["settings", "volume", "radar", "favorites", "network"].includes(mode)) {
     ui.wheel(0, h, 0, w, ui.navigate);
   }
   const titles = {
     settings: "Settings",
     favorites: "Favorites",
-    volume: "Speaker volume",
+    volume: "Mixer",
+    radar: "Stereo radar",
     network: "Network",
     stats: "Audio statistics",
     help: "Keyboard shortcuts",
@@ -586,21 +587,46 @@ function panel(ui, app, status) {
         : "Enter Join   Del Remove   Esc Back",
       { "Enter Join": "return", "Del Remove": "delete" },
     );
-  } else if (mode === "volume") {
+  } else if (mode === "volume" || mode === "radar") {
+    const radar = mode === "radar";
+    const mono = !s.stereo || (s.audio?.running && !s.audio.mixer.stereo);
+    const hint = radar
+      ? mono
+        ? "Mono output · pan inactive"
+        : "L  ← Stereo →  R    A Auto"
+      : "Level 0–200%    F Focus";
+    full(2, hint, 3);
+    ui.links(2, 2, hint, { "A Auto": "a", "F Focus": "f" });
     const peers = s.people.slice(1);
     const selected = Math.min(app.volumeIndex, peers.length - 1);
     const start = Math.max(0, selected - (h - 6));
     if (!peers.length) full(3, "Waiting for peers", 3);
     peers.slice(start, start + h - 5).forEach((m, i) => {
       const level = s.volumes.get(m.peerId) ?? 100;
+      const pan = s.pan(m.peerId);
       const n = w >= 58 ? 21 : 11;
       const bars = Math.round((n * level) / 200);
-      const meter = "━".repeat(bars) + "─".repeat(n - bars);
+      const offset = Math.round(((pan + 100) * (n - 1)) / 200);
+      const meter = radar
+        ? "─".repeat(offset) + "●" + "─".repeat(n - 1 - offset)
+        : "━".repeat(bars) + "─".repeat(n - bars);
+      const value = radar
+        ? pan === 0
+          ? "C"
+          : (pan < 0 ? "L" : "R") + Math.abs(pan)
+        : level
+          ? level + "%"
+          : "Muted";
+      const badge =
+        s.focusId === m.peerId ? "★ " : s.focusId !== null ? "↓ " : "";
       option(
         3 + i,
         start + i === selected,
-        m.name,
-        meter + "  " + (level ? String(level + "%").padStart(5) : "Muted"),
+        badge + m.name,
+        (w >= 48 ? s.meter(m.peerId, 6) + "  " : "") +
+          meter +
+          "  " +
+          value.padStart(5),
       );
       ui.click(3 + i, 0, w, (col) => {
         const index = s.people.findIndex((p) => p.peerId === m.peerId) - 1;
@@ -609,12 +635,18 @@ function panel(ui, app, status) {
         const x = col - (w - n - 9);
         if (x >= 0 && x < n) {
           const value = Math.round((20 * x) / (n - 1)) * 10;
-          s.adjustVolume(m.peerId, value - (s.volumes.get(m.peerId) ?? 100));
+          if (radar) s.setPan(m.peerId, value - 100);
+          else {
+            s.adjustVolume(m.peerId, value - (s.volumes.get(m.peerId) ?? 100));
+          }
         }
         app.paint();
       });
     });
-    footer("↑↓ Speaker    ←→ Level    Esc Back");
+    footer(
+      "↑↓ ←→  Tab " + (radar ? "Mixer" : "Radar") + "  F Focus  Esc Back",
+      { "Tab Mixer": "tab", "Tab Radar": "tab", "F Focus": "f" },
+    );
   } else if (mode === "invite") {
     const link = s.demo || !s.code ? s.code : invite(s.code);
     full(2, "Invite link", 3);
@@ -730,19 +762,23 @@ function render(app, cols, rows, depth = 24) {
       });
       line(
         h - 3,
-        "Mic " +
-          s.micLabel +
-          "   Sound " +
-          (s.deaf || !["On", "Muted"].includes(s.mic) ? "Off" : "On"),
+        s.warning
+          ? "! Talking while muted"
+          : "Mic " +
+              s.micLabel +
+              "   Sound " +
+              (s.deaf || !["On", "Muted"].includes(s.mic) ? "Off" : "On"),
         4,
       );
       line(
         h - 2,
         s.keys?.ptt
-          ? "PTT F8   F9 Lock   F10 Sound"
-          : s.keys
-            ? "Global F9 Mic   F10 Sound"
-            : "M Mic   D Sound",
+          ? "PTT F" + s.talkKey + "   F9 Lock   F10 Sound"
+          : s.keys?.ptm
+            ? "Hold F" + s.talkKey + " to mute"
+            : s.keys
+              ? "Global F9 Mic   F10 Sound"
+              : "M Mic   D Sound",
         3,
       );
       line(h - 1, "Esc Leave   Q Quit   38x13 Full", 3);

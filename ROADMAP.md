@@ -1,5 +1,8 @@
 # Paron development options
 
+See [Kehitysideat](docs/kehitysideat.md) for the proposed order of work from
+alpha.8 through beta.1 and the acceptance checks for group calls (in Finnish).
+
 These are candidates for future work. Keep the existing PortAudio and
 JavaScript path available while evaluating each change. Preserve natural
 speech without adding noise suppression, automatic gain control or EQ.

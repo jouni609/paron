@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 project(paron_keys C)
 if(NOT WIN32)
-  message(FATAL_ERROR "The optional F8/F9/F10 controls require Windows")
+  message(FATAL_ERROR "The optional global controls require Windows")
 endif()
 set(NODE_ROOT "" CACHE PATH "Node SDK directory")
 find_path(NODE_INCLUDE node_api.h HINTS "${NODE_ROOT}/include/node" REQUIRED)

@@ -240,12 +240,24 @@ function roomView(ui, app, bottom, status, title) {
     const bg = live ? 1 : 0;
     return (
       edge +
-      part(live ? "  ▂▆▃ " : m.isMuted ? "   ×  " : "   ○  ", 6, tint, bg) +
+      part(
+        s.levels.get(m.peerId) || ((m.isSelf || live) && s.audio?.running)
+          ? " " + s.meter(m.peerId, 4) + " "
+          : live
+            ? "  ▂▆▃ "
+            : m.isMuted
+              ? "   ×  "
+              : "   ○  ",
+        6,
+        tint,
+        bg,
+      ) +
       part(m.name, size - 13, live ? 4 : m.isSelf ? 5 : 2, bg) +
       part(label, 7, tint, bg)
     );
   };
-  const signal = "● " + status;
+  const signal =
+    (s.duration && w >= 50 ? s.duration + "  " : "") + "● " + status;
   const tools =
     !palette && !browsing && w >= 74
       ? (controls && w >= 88 ? "I Invite    " : "") + "Ctrl+F Find    "
@@ -262,21 +274,27 @@ function roomView(ui, app, bottom, status, title) {
   ui.links(0, left, tools, { "I Invite": "i", "Ctrl+F Find": "find" });
   if (bottom < 4) return;
   connectionLine(ui, app, !palette);
-  const mic = audio ? (controls ? "M  " : "") + "Mic " + s.micLabel : s.mic;
+  const mic = s.warning
+    ? "! Talking muted"
+    : audio
+      ? (controls ? "M  " : "") + "Mic " + s.micLabel
+      : s.mic;
   const sound = audio
     ? (controls ? "D  " : "") + "Sound " + (s.deaf ? "off" : "on")
     : "";
   const info = s.keys?.ptt
-    ? "F8 Hold   F9 Lock"
-    : s.keys
-      ? "Global F9 / F10"
-      : !controls
-        ? ""
-        : audio
-          ? "V  Levels"
-          : app.canChooseDevices
-            ? "F5 Devices"
-            : "";
+    ? "F" + s.talkKey + " Hold   F9 Lock"
+    : s.keys?.ptm
+      ? "F" + s.talkKey + " Hold to mute"
+      : s.keys
+        ? "Global F9 / F10"
+        : !controls
+          ? ""
+          : audio
+            ? "V  Levels"
+            : app.canChooseDevices
+              ? "F5 Devices"
+              : "";
   const typing = app.mode === "chat" && !s.keys;
   const actions = typing
     ? app.keepTyping
