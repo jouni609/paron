@@ -3,6 +3,8 @@ const themes = {
   "Paron Night": "101113 242528 f3f2ed a6a7ab 77d9ae f5b56d ff8983 505155",
   "Catppuccin Mocha": "1e1e2e 313244 cdd6f4 a6adc8 a6e3a1 cba6f7 f38ba8 585b70",
   "Tokyo Night": "1a1b26 24283b c0caf5 9aa5ce 9ece6a 7aa2f7 f7768e 414868",
+  Aurora: "081b21 163443 def8ef 97bab5 75dfbb e8c675 f28583 386069",
+  Ember: "1b1416 37232a fceddd cba69d e7c980 f78453 f27990 66424b",
 };
 const names = Object.keys(themes);
 const paletteCache = new Map();

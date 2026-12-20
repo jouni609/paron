@@ -22,8 +22,8 @@ Type a room name or paste a link into the bottom prompt and press Enter. Press T
 ## Profile, favorites and invites
 
 A successful live join saves the display name for next time. The local
-profile ID in Settings stays on this machine. Peers still see a fresh
-session ID. Press F or use /favorite to save or remove the current room.
+profile ID in Settings stays on this machine. Transport keys are fresh by
+default. Press F or use /favorite to save or remove the current room.
 F4 in the lobby opens up to 32 favorites. Type to filter by name. Esc clears the filter first. Select with Up/Down, Enter to
 join or Delete to remove. A star in the title marks a saved room.
 Only explicitly saved rooms are retained. The local preferences file
@@ -38,6 +38,80 @@ No URL handler is installed.
 C or /compact hides chat. Enter brings the composer back temporarily.
 Small terminals automatically show the compact room down to 32 by 7.
 Resize to at least 38 by 13 for full controls.
+
+## Identity and private messages
+
+Type commands with their arguments in the slash menu or use Ctrl+K. Keep
+private messages in that menu. Ordinary chat is public even in a voice call.
+Use a unique single-word name or `#` followed by the full key from `/who`.
+
+- In the lobby `/identity on` reuses a local key for future joins. This
+  makes sessions linkable across rooms. `/identity off` resumes fresh keys
+  without deleting the seed. Protect the plaintext `~/.paron/contacts.json`.
+- Compare the full public key through another trusted channel before using
+  `/friend Aino KEY`. Friends keep local volume and stereo placement.
+  `/friends` lists contacts and `/unfriend KEY` removes one. Online status
+  only reflects the current room. Use `/away` and `/back` for presence.
+- `/dm Aino text` addresses one connection. `/whisper Aino` directs outgoing
+  voice only. `/call Aino` requests two-way private voice. Use `/answer Aino`
+  within 30 seconds. Press M to speak after switching. `/hangup` returns to
+  room audio muted. Other participants can still see mic state.
+- Select a public message with B, press Q to quote or + to react. Try
+  `/react ok`, `/quote`, `/edit corrected text`, `/delete` and `/mentions`.
+  Edit and delete affect your latest live public message on compatible
+  connected clients. Others may retain copies. Typing appears while composing.
+- `/history on` stores up to 100 public messages per room locally in plaintext.
+  `/history off` stops saving and loading. Previously saved files remain in
+  `~/.paron/history`. DMs are excluded. Both history and identity default off.
+
+## Hosted rooms
+
+Use `/host` in the lobby to start a new moderated room. F2 and ordinary
+invites still open unmanaged rooms. Share the I panel link privately.
+The first hosted invite lasts one hour. `/ticket 15` creates another
+valid for 15 minutes (1–1440). Up to 64 tickets coexist. Expiration
+prevents new admission and does not evict connected members.
+
+- `/room` lists roles, voice channels, topic and pin. `/channel games/red`
+  selects a voice channel with up to three path components. Members can
+  join any channel. Switching starts muted. Text remains room-wide.
+- The owner uses `/admin name`, `/demote name` and `/unban #key`. Moderators
+  use `/lock`, `/unlock`, `/requests`, `/approve name`, `/deny name`, `/kick name`,
+  `/ban name`, `/topic text`, `/welcome text` and `/pin text`. A kick requires
+  approval on rejoining with the same key. A ban blocks that key. Users
+  can change keys. Lock and verify requests for a restricted group.
+- The owner is the online authority for at most 32 members. Guests pause
+  room traffic on losing their owner link. Starting a new hosted room creates
+  new invitations and permissions. Roles and bans are held in memory.
+- F4 shows last observed counts. `/counts` explicitly queries favorite topics
+  without announcing or joining. Estimates count advertised keys, possibly
+  stale or awaiting approval. The lookup discloses interest in those topics.
+
+## Files and group tools
+
+- Type `/send Aino C:\Users\Me\Desktop\notes.txt` in the command menu.
+  Supply a regular file of 1 byte to 4 MiB. A filename, size and digest go
+  to the chosen peer. They enter `/accept ID` or `/decline ID` within 60 seconds.
+  Only acceptance starts sending content. Each connection supports one
+  pending incoming offer. A session supports one active transfer per direction.
+  The receiver checks the digest and saves a random `.download` filename
+  under `~/.paron/downloads`. Review the source and contents before use.
+  Files never open automatically.
+- Select a chat message with **B**. Press **O** to preview its first HTTPS
+  link. Press **O** again within ten seconds to open it in your default browser.
+  Sending `/code js const answer = 42` highlights a short snippet.
+- Try `/poll Another round?`, `/ready`, `/vote yes`, `/vote no`, `/results`
+  and `/timer 5m`. One poll and one timer are active at a time. Votes are
+  visible to connected peers. Timers start on receipt. Late arrivals do
+  not receive earlier activity.
+- Use `/speakers` for a speaker-first panel with level meters and mic
+  controls. Esc goes back. `/avatars` toggles symbols derived from public
+  keys. Symbols can repeat. Verify identities with the full key. Choose
+  Aurora or Ember in Settings.
+- `/doctor` summarizes local audio state and connected peers. A hosted
+  room reports how many roster links are missing. `/network` shows up to
+  24 RTT and jitter samples on taller terminals. Compatible clients skip
+  voice delivery to text-only peers, marked **text** in the list.
 
 ## Windows hotkeys
 

@@ -10,8 +10,42 @@ refreshes discovery twice, even if a peer is already connected. It waits
 500 ms and then 3 seconds, each with up to 250 ms of random jitter, measured
 from completion of the previous lookup. Leaving cancels pending retries.
 Hyperswarm continues its normal discovery after this initial window.
-The room has no authoritative roster. Connected means at least one peer
+Ordinary rooms have no authoritative roster. Connected means at least one peer
 is reachable, and restrictive networks can still prevent individual links.
+
+## Hosted admission and private traffic
+
+The optional reusable Noise key comes from a locally generated seed.
+Its public value is visible across rooms when enabled. The local seed
+and saved contacts are stored in plaintext under the user's profile.
+Room proofs bind the topic to the encrypted connection's handshake hash
+and direction. Persistent mode requires proof support at both ends.
+Anonymous ordinary rooms continue to support older clients.
+
+Hosted rooms use a distinct topic and Protomux protocol. The invite
+contains the owner public key, random room salt and a random ticket.
+The ticket is sent only to the matching transport key. Pending links
+carry admission control. Only keys on the owner's roster become room peers.
+The owner checks roles for each change. Guests accept snapshots solely
+from their direct owner link. Snapshot changes propagate asynchronously.
+Removal cannot recall previously delivered content. Peers can observe
+network metadata and handshake names before admission.
+
+Audio and chat remain direct. DMs address the current connection object.
+Private voice switches mute and reset the encoder and datagram history.
+Losing the private destination requires explicit exit before speaking
+to the whole room. Voice channels filter both send and receive paths.
+
+## Transfers
+
+The sender reads one bounded local file and offers its label, size and
+SHA-256 digest on the recipient's ordered state stream. The receiver
+generates the visible approval ID and a fresh nonce on acceptance.
+The first 12 KiB chunk follows acceptance. Later chunks require the exact
+next offset, same nonce, transfer ID and connection. An inactivity timeout
+or disconnect discards partial data. A verified file is created exclusively
+under a random name. A digest checks byte integrity and does not establish
+that content is safe to open. Transfer speed is limited by round trips.
 
 ## Connection quality
 

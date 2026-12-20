@@ -74,7 +74,12 @@ function prompt(ui, app) {
           ? "Room name or invite link"
           : "Display name";
   const reserved = commands
-    ? Math.min(7, h - 7, (s ? app.roomActions : app.lobbyActions).length)
+    ? Math.min(
+        7,
+        h - 7,
+        (s ? app.roomActions : app.lobbyActions).length +
+          app.extraCommands.length,
+      )
     : 0;
   const input = editor(
     value,
@@ -150,8 +155,8 @@ function prompt(ui, app) {
   if (active) caret(y + 1 + input.y, 5 + input.x);
   if (browsing) {
     const text =
-      w >= 53
-        ? "↑↓ Select    R Reply    Y Copy    Esc Back"
+      w >= 58
+        ? "↑↓  R Reply  Y Copy  Q Quote  + React  O Link  Esc Back"
         : "↑↓  R Reply  Y Copy  Esc Back";
     full(h - 1, text, 3);
     ui.links(h - 1, 2, text, {
@@ -159,6 +164,9 @@ function prompt(ui, app) {
       "↓": "down",
       "R Reply": "r",
       "Y Copy": "y",
+      "Q Quote": "q",
+      "+ React": "+",
+      "O Link": "o",
       "Esc Back": "escape",
     });
   } else if (app.error) full(h - 1, app.error, 6);
@@ -474,6 +482,7 @@ function panel(ui, app, status) {
     ui.wheel(0, h, 0, w, ui.navigate);
   }
   const titles = {
+    speakers: "Speakers",
     settings: "Settings",
     favorites: "Favorites",
     volume: "Mixer",
@@ -574,7 +583,18 @@ function panel(ui, app, status) {
     }
     list.slice(start, start + count).forEach((item, i) => {
       const active = i + start === app.favoriteIndex;
-      option(i + 4, active, item.name, active ? "Enter ↵" : "");
+      option(
+        i + 4,
+        active,
+        item.name,
+        (app.estimates?.has(item.code)
+          ? app.estimates.get(item.code) + "  "
+          : app.counting
+            ? "…  "
+            : item.lastCount
+              ? "Last " + item.lastCount + "  "
+              : "") + (active ? "Enter ↵" : ""),
+      );
       ui.click(i + 4, 0, w, () => {
         if (app.matchingFavorites[start + i] !== item) return;
         app.favoriteIndex = start + i;
@@ -587,6 +607,44 @@ function panel(ui, app, status) {
         : "Enter Join   Del Remove   Esc Back",
       { "Enter Join": "return", "Del Remove": "delete" },
     );
+  } else if (mode === "speakers") {
+    const peers = s.people
+      .slice()
+      .sort(
+        (a, b) =>
+          Number(s.active.has(b.peerId)) - Number(s.active.has(a.peerId)),
+      );
+    const count = h - 6;
+    const offset = Math.min(
+      app.speakerOffset || 0,
+      Math.max(0, peers.length - count),
+    );
+    const bars = w >= 55 ? 16 : 8;
+    paired(
+      2,
+      s.room?.voiceTarget ? "Private voice" : "Mic " + s.micLabel,
+      s.remaining ? s.remaining + "s" : s.duration,
+      5,
+    );
+    ui.wheel(3, count, 0, w, ui.navigate);
+    peers.slice(offset, offset + count).forEach((m, i) => {
+      const live = s.active.has(m.peerId) && !m.isMuted;
+      const tag =
+        m.listening === false
+          ? "text"
+          : m.isMuted
+            ? "mute"
+            : live
+              ? "live"
+              : "";
+      option(
+        3 + i,
+        live,
+        m.name,
+        tag.padEnd(5) + " " + s.meter(m.peerId, bars),
+      );
+    });
+    footer("↑↓  M Mic   D Sound   Esc Back", { "M Mic": "m", "D Sound": "d" });
   } else if (mode === "volume" || mode === "radar") {
     const radar = mode === "radar";
     const mono = !s.stereo || (s.audio?.running && !s.audio.mixer.stereo);
@@ -648,13 +706,14 @@ function panel(ui, app, status) {
       { "Tab Mixer": "tab", "Tab Radar": "tab", "F Focus": "f" },
     );
   } else if (mode === "invite") {
-    const link = s.demo || !s.code ? s.code : invite(s.code);
+    const link =
+      s.demo || !s.code ? s.code : s.room?.managed?.link || invite(s.code);
     full(2, "Invite link", 3);
     wrap(link || "Connecting...", w - 4).forEach((v, i) => {
       full(3 + i, v, 5, 1);
       if (!s.demo && s.code) ui.click(3 + i, 2, cells(v), "c");
     });
-    if (!s.demo && s.code) {
+    if (!s.demo && s.code && !s.room?.managed) {
       full(6, "Legacy code", 3);
       wrap(s.code, w - 4).forEach((v, i) => full(7 + i, v, 2, 1));
     }
@@ -688,6 +747,16 @@ function panel(ui, app, status) {
         ["Repaired in", peer.recovered ?? "--"],
       ].forEach(([a, b], i) => paired(4 + i, a, String(b), 3, 2));
       if (peer.target === null) full(10, "Legacy peer", 3);
+      if (h >= 16 && peer.trend?.length) {
+        const graph = (index, step) =>
+          peer.trend
+            .map(
+              (pair) => "▁▂▃▄▅▆▇█"[Math.min(7, Math.floor(pair[index] / step))],
+            )
+            .join("");
+        paired(12, "RTT", graph(0, 20), 3, 4);
+        paired(13, "Jitter", graph(1, 3), 3, 5);
+      }
     } else {
       full(3, s.room.recovering.size ? "Reconnecting" : "Waiting for peers", 3);
     }
@@ -724,7 +793,7 @@ function render(app, cols, rows, depth = 24) {
         ? "Connected"
         : s.room?.recovering?.size
           ? "Reconnecting"
-          : "Waiting for peers"
+          : s.room?.managed?.status || "Waiting for peers"
       : s?.status || (app.options.demo ? "Demo" : "Lobby");
   if (cols < 38 || rows < 13) {
     const w = cols - 1,

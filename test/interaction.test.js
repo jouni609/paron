@@ -147,6 +147,7 @@ test("responsive layouts stay within terminal bounds in every color mode", async
     "help",
     "volume",
     "radar",
+    "speakers",
     "invite",
     "favorites",
     "stats",

@@ -39,27 +39,36 @@ function history(ui, app, width, height, spacious, current, top) {
     seen = 0;
   for (const msg of s.history) {
     if (msg.cacheKey !== cacheKey) {
+      const body =
+        (msg.mention ? "@ " : "") +
+        (msg.archived ? "[history] " : "") +
+        msg.text +
+        (msg.edited ? " (edited)" : "") +
+        (msg.reactions ? "  " + [...msg.reactions.values()].join(" ") : "");
+      const code = msg.text.startsWith("```") && msg.text.endsWith("```");
       const name = fit(msg.name, Math.min(22, Math.floor(width / 3))).trimEnd();
       const n = cells(name);
       const mine = msg.mine;
       if (spacious && name) {
-        msg.body = wrap(msg.text, width - 6, true);
+        msg.body = wrap(body, width - 6, true);
         msg.lines = [
           part("", width),
           part("  " + (mine ? "❯ " : "● ") + name, n + 4, mine ? 5 : 4) +
             part("   " + msg.time, width - n - 4, 3),
-          ...msg.body.map((t) => part("    " + t, width)),
+          ...msg.body.map((t) =>
+            part("    " + t, width, code ? 5 : 2, code ? 1 : 0),
+          ),
         ];
       } else {
         const stamp = width < 44 ? "  " : "  " + msg.time + "  ";
         const author = name ? name + "  " : "";
         const indent = stamp.length + cells(author);
-        msg.body = wrap(msg.text, width - indent - 1, true);
+        msg.body = wrap(body, width - indent - 1, true);
         msg.lines = msg.body.map(
           (text, i) =>
             part(i ? "" : stamp, stamp.length, 3) +
             part(i ? "" : author, cells(author), mine ? 5 : 4) +
-            part(text, width - indent, name ? 2 : 3),
+            part(text, width - indent, code ? 5 : name ? 2 : 3, code ? 1 : 0),
         );
       }
       msg.cacheKey = cacheKey;
@@ -216,7 +225,11 @@ function roomView(ui, app, bottom, status, title) {
   };
   const range =
     s.people.length > count ? 1 + start + "-" + (start + count) + "/" : "";
-  const heading = "  People  " + range + s.people.length;
+  const heading =
+    "  People  " +
+    range +
+    s.people.length +
+    (s.remaining ? "  ◷ " + s.remaining + "s" : "");
   const edge = wide ? part("│", 1, 7) : "";
   const size = side - (wide ? 1 : 0);
   const person = (i) => {
@@ -227,15 +240,22 @@ function roomView(ui, app, bottom, status, title) {
     }
     const live = !m.isMuted && s.active.has(m.peerId);
     const volume = s.volumes.get(m.peerId) ?? 100;
-    const label = m.isMuted
-      ? "muted"
-      : volume !== 100
-        ? volume + "%"
-        : live
-          ? "live"
-          : m.isSelf
-            ? "you"
-            : "";
+    const label =
+      m.listening === false
+        ? "text"
+        : m.presence === "away"
+          ? "away"
+          : s.room?.peers?.get(m.peerId)?.typingUntil > Date.now()
+            ? "typing"
+            : m.isMuted
+              ? "muted"
+              : volume !== 100
+                ? volume + "%"
+                : live
+                  ? "live"
+                  : m.isSelf
+                    ? "you"
+                    : "";
     const tint = m.isMuted ? 3 : live ? 4 : 3;
     const bg = live ? 1 : 0;
     return (
@@ -252,12 +272,30 @@ function roomView(ui, app, bottom, status, title) {
         tint,
         bg,
       ) +
-      part(m.name, size - 13, live ? 4 : m.isSelf ? 5 : 2, bg) +
+      part(
+        (app.profile?.data.friends[m.key] ? "★ " : "") +
+          (app.avatars && m.key
+            ? "◆●▲■◇○△□"[parseInt(m.key[0], 16) % 8] + " "
+            : "") +
+          m.name,
+        size - 13,
+        live ? 4 : m.isSelf ? 5 : 2,
+        bg,
+      ) +
       part(label, 7, tint, bg)
     );
   };
+  const missing = s.room?.managed?.local
+    ? s.room.managed.members.size - s.people.length
+    : 0;
   const signal =
-    (s.duration && w >= 50 ? s.duration + "  " : "") + "● " + status;
+    (s.remaining
+      ? s.remaining + "s  "
+      : s.duration && w >= 50
+        ? s.duration + "  "
+        : "") +
+    "● " +
+    (missing > 0 ? missing + " missing" : status);
   const tools =
     !palette && !browsing && w >= 74
       ? (controls && w >= 88 ? "I Invite    " : "") + "Ctrl+F Find    "
@@ -267,7 +305,16 @@ function roomView(ui, app, bottom, status, title) {
   row(
     0,
     part(logo, cells(logo), 5),
-    part(title, left - cells(logo)),
+    part(
+      s.room?.voiceTarget
+        ? (s.privateCall ? "CALL " : "WHISPER ") +
+            s.room.voiceTarget.name +
+            " · public chat"
+        : s.room?.managed?.local
+          ? s.room.managed.local.channel + " · " + title
+          : title,
+      left - cells(logo),
+    ),
     part(tools, tools.length, 3),
     part(signal, cells(signal) + 2, status === "Connected" ? 4 : 3),
   );

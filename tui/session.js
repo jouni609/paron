@@ -1,6 +1,9 @@
 const { EventEmitter } = require("node:events");
 const crypto = require("node:crypto");
 const Hotkeys = require("./hotkeys");
+const social = require("./social");
+const activities = require("./activities");
+const Transfers = require("./transfers");
 
 class Session extends EventEmitter {
   constructor(demo, backend) {
@@ -44,6 +47,11 @@ class Session extends EventEmitter {
   }
   updateMeters() {
     const now = Date.now();
+    activities.tick(this, now);
+    if (this.callRequest?.expires <= now) {
+      this.callRequest = null;
+      this.log("", "Call request expired");
+    }
     const audio = this.audio;
     if (
       audio?.running &&
@@ -84,15 +92,17 @@ class Session extends EventEmitter {
     const filled = Math.ceil((level * width) / 12);
     return "▰".repeat(filled) + "·".repeat(width - filled);
   }
-  log(name, text, mine = false) {
+  log(name, text, mine = false, details = {}) {
     const time = new Date().toTimeString().slice(0, 5);
     this.history.push({
+      ...details,
       mine,
       name: String(name || "").slice(0, 64),
       text: String(text ?? "").slice(0, 2048),
       time,
     });
     if (this.history.length > 160) this.history.shift();
+    if (name && !details.private) this.profile?.queue(this);
     this.changed();
   }
   clearSpeak(id) {
@@ -125,9 +135,11 @@ class Session extends EventEmitter {
   }
   async start(name, target, textOnly, bootstrap) {
     this.name = name;
-    this.title = /^[a-f0-9]{64}$/i.test(target)
-      ? "Room " + target.slice(0, 6)
-      : target;
+    this.title = /^paron:\/\/host\//.test(target)
+      ? "Hosted room"
+      : /^[a-f0-9]{64}$/i.test(target)
+        ? "Room " + target.slice(0, 6)
+        : target;
     if (this.demo) {
       this.status = "Demo";
       this.mic = "On";
@@ -144,8 +156,23 @@ class Session extends EventEmitter {
       this.log("Aino", "Give me a minute.");
       return;
     }
+    this.transfers = new Transfers(
+      this,
+      require("node:path").join(
+        this.profile?.dir ||
+          require("node:path").join(require("node:os").homedir(), ".paron"),
+        "downloads",
+      ),
+    );
     const Room = require("../lib/room");
-    const room = (this.room = new Room({ name, isMuted: true, bootstrap }));
+    const room = (this.room = new Room({
+      name,
+      isMuted: true,
+      bootstrap,
+      seed: this.profile?.seed,
+      host: this.host,
+      listening: !textOnly,
+    }));
     const refresh = () => {
       this.people = room.getMembers();
       if (this.people.length === 1) this.started = null;
@@ -153,7 +180,68 @@ class Session extends EventEmitter {
       this.syncCapture();
       this.changed();
     };
+    room.on("notice", (msg) => this.log("", msg));
+    room.on("channel", (channel) => {
+      const wasPrivate = !!room.voiceTarget;
+      if (wasPrivate || this.callRequest) social.hangup(this, !!channel);
+      if (!wasPrivate) {
+        this.stopKeys();
+        this.setTalking(false);
+        this.audio?.mixer.flush();
+        if (this.audio?.running) this.audio.resetEncoder(this.bitrate);
+      }
+      if (channel) this.log("", "Voice · " + channel + " · mic muted");
+    });
+    room.on("roster", () => {
+      const h = room.managed;
+      if (this.pin !== h.pin && h.pin) this.log("", "Pinned · " + h.pin);
+      if (this.topicText !== h.topicText && h.topicText) {
+        this.log("", "Topic · " + h.topicText);
+      }
+      this.pin = h.pin;
+      this.topicText = h.topicText;
+      if (
+        h.local &&
+        ((room.voiceTarget &&
+          room.peers.get(room.voiceTarget.peerId) === room.voiceTarget &&
+          !h.sameChannel(room.voiceTarget)) ||
+          (this.callRequest && !h.sameChannel(this.callRequest.peer)))
+      ) {
+        const peerName = (room.voiceTarget || this.callRequest.peer).name;
+        social.hangup(this, true);
+        this.log("", peerName + " switched voice channel");
+      }
+      if (this.audio) {
+        for (const p of room.peers.values()) {
+          if (!h.sameChannel(p) && this.audio.mixer.inputs.has(p.peerId)) {
+            this.audio.removePeer(p.peerId);
+            this.applyMix(p.peerId);
+          }
+        }
+      }
+      refresh();
+    });
     room.on("peer-join", (p) => {
+      if (
+        this.room.voiceTarget &&
+        this.room.voiceTarget.peerId === p.peerId &&
+        this.room.voiceTarget !== p
+      ) {
+        social.depart(this, this.room.voiceTarget);
+      }
+      const friend = this.profile?.data.friends[p.key];
+      if (friend && p.persistent) {
+        if (
+          Number.isFinite(friend.volume) &&
+          friend.volume >= 0 &&
+          friend.volume <= 200
+        ) {
+          this.volumes.set(p.peerId, friend.volume);
+        }
+        if (Number.isFinite(friend.pan) && Math.abs(friend.pan) <= 100) {
+          this.pans.set(p.peerId, friend.pan);
+        }
+      }
       if (p.restored) {
         this.audio?.removePeer(p.peerId);
       }
@@ -163,6 +251,8 @@ class Session extends EventEmitter {
       this.log("", p.name + (p.restored ? " reconnected" : " joined"));
     });
     room.on("peer-leave", (p) => {
+      social.depart(this, p);
+      this.transfers.expire(p);
       if (this.keys?.ptt && !room.peers.size) {
         this.keys.waitForRelease = true;
         this.setTalking(false);
@@ -186,7 +276,20 @@ class Session extends EventEmitter {
     });
     room.on("peer-state", refresh);
     room.on("self-state", refresh);
-    room.on("chat", (m) => this.log(m.name, m.text));
+    room.on("action", (p, a) => {
+      social.incoming(this, p, a);
+      activities.incoming(this, p, a);
+      try {
+        this.transfers.receive(p, a);
+      } catch (error) {
+        this.log("", error.message);
+      }
+    });
+    room.on("chat", (m) => {
+      const mention = m.text.toLowerCase().includes("@" + name.toLowerCase());
+      if (mention) this.log("", m.name + " mentioned you · /mentions");
+      this.log(m.name, m.text, false, { id: m.id, key: m.key, mention });
+    });
     room.on("network", () => this.emit("network"));
     room.on("recovery-expired", (id) => {
       this.volumes.delete(id);
@@ -195,7 +298,11 @@ class Session extends EventEmitter {
     });
     room.on("audio", ({ peerId, data, target }) => {
       this.speak(peerId);
-      if (!this.deaf && this.audio?.running) {
+      if (
+        !this.deaf &&
+        this.audio?.running &&
+        (!this.privateCall || room.peers.get(peerId) === room.voiceTarget)
+      ) {
         try {
           this.audio.receiveOpus(peerId, data, target);
         } catch {
@@ -210,6 +317,18 @@ class Session extends EventEmitter {
     this.meterTimer = setInterval(() => this.updateMeters(), 125);
     this.meterTimer.unref();
     this.code = room.roomCode;
+    if (room.managed) this.title = room.roomName;
+    refresh();
+    if (this.profile) {
+      try {
+        this.history = [
+          ...this.profile.restore(this.code),
+          ...this.history,
+        ].slice(-160);
+      } catch {
+        this.log("", "Local history unavailable");
+      }
+    }
     this.mic = "Text only";
     if (!textOnly) this.openAudio();
     this.changed();
@@ -243,6 +362,7 @@ class Session extends EventEmitter {
         audio.running && audio.preferences?.input && audio.preferences?.output;
       this.stopKeys();
       this.mic = "Audio error";
+      room.setListening?.(false);
       room.setMute(true);
       audio.stop();
       if (!recovering || retry) {
@@ -251,6 +371,7 @@ class Session extends EventEmitter {
       if (retry) this.scheduleRecovery(audio, 0);
     });
     if (!audio.start()) return false;
+    room.setListening?.(true);
     this.mic = "Muted";
     for (const id of new Set([
       ...this.volumes.keys(),
@@ -413,7 +534,20 @@ class Session extends EventEmitter {
       id,
       value === undefined ? undefined : this.pans.get(id) / 100,
     );
+    this.saveMix(id);
     this.changed();
+  }
+  saveMix(id) {
+    const peer = this.room?.peers?.get(id);
+    const friend = peer?.persistent && this.profile?.data.friends[peer.key];
+    if (!friend) return;
+    friend.volume = this.volumes.get(id) ?? 100;
+    friend.pan = this.pans.get(id);
+    try {
+      this.profile.save();
+    } catch {
+      this.log("", "Could not save listening settings");
+    }
   }
   adjustVolume(id, delta) {
     const percent = Math.max(
@@ -421,6 +555,7 @@ class Session extends EventEmitter {
       Math.min(200, (this.volumes.get(id) ?? 100) + delta),
     );
     this.volumes.set(id, percent);
+    this.saveMix(id);
     this.applyMix(id);
     this.changed();
   }
@@ -443,6 +578,15 @@ class Session extends EventEmitter {
     this.setTalking(this.mic !== "On");
   }
   setTalking(open) {
+    if (
+      open &&
+      ((this.callRequest && !this.callRequest.incoming) ||
+        (this.room?.voiceTarget &&
+          this.room.peers.get(this.room.voiceTarget.peerId) !==
+            this.room.voiceTarget))
+    ) {
+      return;
+    }
     if (!["On", "Muted"].includes(this.mic)) return;
     if ((this.mic === "On") === open) return;
     const muted = !open;
@@ -450,7 +594,7 @@ class Session extends EventEmitter {
     this.warningUntil = this.loudTicks = 0;
     this.warning = false;
     if (muted) this.audio?.setMute(true);
-    this.room?.setMute(muted);
+    if (this.room && this.room.isMuted !== muted) this.room.setMute(muted);
     if (this.people[0]) this.people[0].isMuted = muted;
     this.changed();
   }
@@ -459,8 +603,11 @@ class Session extends EventEmitter {
   }
   send(text) {
     if (!this.canSend) return false;
-    this.room?.broadcastChat(text);
-    this.log(this.name, text, true);
+    const sent = this.room?.broadcastChat(text);
+    this.log(this.name, text, true, {
+      id: sent?.id,
+      key: this.room?.publicKey,
+    });
     return true;
   }
   async close() {
@@ -469,6 +616,8 @@ class Session extends EventEmitter {
     clearTimeout(this.retryTimer);
     this.stopKeys();
     this.closed = true;
+    this.profile?.flush(this);
+    this.transfers?.close();
     for (const timer of this.activeTimers.values()) clearTimeout(timer);
     this.activeTimers.clear();
     this.active.clear();
