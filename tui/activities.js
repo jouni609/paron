@@ -219,7 +219,7 @@ function openLink(app, msg) {
     process.platform === "win32"
       ? [
           require("node:path").join(
-            process.env.SystemRoot,
+            process.env.SystemRoot || process.env.WINDIR || "C:\\Windows",
             "System32",
             "rundll32.exe",
           ),

@@ -75,6 +75,9 @@ class App {
   toggleFavorite() {
     const s = this.session;
     if (!s?.code || s.demo) return;
+    if (s.room?.managed?.host) {
+      return s.log("", "Hosted rooms use temporary invites · use /host");
+    }
     const index = this.favorites.findIndex((item) => item.code === s.code);
     if (index >= 0) this.favorites.splice(index, 1);
     else {
@@ -466,9 +469,10 @@ class App {
       ...(this.session ? this.roomActions : this.lobbyActions),
       ...this.extraCommands,
     ];
-    const query = this.query.toLowerCase().trim();
+    const trimmed = this.query.trimStart();
+    const query = trimmed.toLowerCase().trimEnd();
     const exact = items.find(
-      (item) => item[3] && this.query.toLowerCase().startsWith(item[0] + " "),
+      (item) => item[3] && trimmed.toLowerCase().startsWith(item[0] + " "),
     );
     if (exact) return [exact];
     const direct = items.filter(([name]) => name.startsWith(query));
@@ -579,8 +583,9 @@ class App {
           this.error = "Type /" + selected + " in full to confirm";
           return;
         }
-        const arg = this.query.toLowerCase().startsWith(selected + " ")
-          ? this.query.slice(selected.length + 1).trim()
+        const trimmed = this.query.trimStart();
+        const arg = trimmed.toLowerCase().startsWith(selected + " ")
+          ? trimmed.slice(selected.length + 1).trim()
           : "";
         this.mode = this.back;
         try {
@@ -638,7 +643,10 @@ class App {
     } else if (
       (k === "tab" || k === "right") &&
       selected &&
-      !this.query.startsWith(selected + " ")
+      !this.query
+        .trimStart()
+        .toLowerCase()
+        .startsWith(selected + " ")
     ) {
       this.query = selected;
       this.choice = 0;
@@ -1066,8 +1074,10 @@ class App {
       ) {
         this.favoriteQuery = filterText(this.favoriteQuery, k);
         this.favoriteIndex = 0;
-      } else if (k === "escape" || k === "f4") this.mode = "lobby";
-      else if (n && (k === "up" || k === "down")) {
+      } else if (k === "escape" || k === "f4") {
+        this.stopCounts?.();
+        this.mode = "lobby";
+      } else if (n && (k === "up" || k === "down")) {
         this.favoriteIndex =
           (this.favoriteIndex + (k === "up" ? -1 : 1) + n) % n;
       } else if (n && k === "delete") {
@@ -1078,6 +1088,7 @@ class App {
         this.favoriteIndex = Math.max(0, Math.min(this.favoriteIndex, n - 2));
         this.persist();
       } else if (n && k === "return") {
+        this.stopCounts?.();
         this.target =
           list[this.favoriteIndex].link || list[this.favoriteIndex].code;
         this.focus = 1;
@@ -1130,14 +1141,17 @@ class App {
       else if (k === "escape") this.mode = "room";
       else if (k === "return") {
         const text = this.draft.trim();
-        if (!s.demo && /^\/(?:dm|send|whisper|call)\s/i.test(text)) {
-          this.mode = "commands";
-          this.back = "room";
-          this.query = text.slice(1);
-          this.choice = 0;
-          this.setDraft("");
-          this.error = "Review private command · Enter to confirm";
-          return this.paint();
+        if (!s.demo && text.startsWith("/")) {
+          const first = text.slice(1).split(/\s+/)[0].toLowerCase();
+          if (this.extraCommands.some(([name]) => name === first)) {
+            this.mode = "commands";
+            this.back = "room";
+            this.query = text.slice(1);
+            this.choice = 0;
+            this.setDraft("");
+            this.error = "Review command · Enter to confirm";
+            return this.paint();
+          }
         }
         if (text && !s.send(text)) {
           return this.paint();

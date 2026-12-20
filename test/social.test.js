@@ -136,3 +136,99 @@ test("palette keeps Unicode arguments out of chat and rejects ambiguous names", 
   t.is(app.mode, "commands");
   t.absent(app.draft);
 });
+test("cancelled call request cannot force-mute or reset audio and spaces in names work", (t) => {
+  const sent = [];
+  let resets = 0;
+  let flushes = 0;
+  const s = new Session(false);
+  const peer = {
+    peerId: "p1",
+    key: "a".repeat(64),
+    name: "Jane Doe",
+    social: true,
+    persistent: true,
+    listening: true,
+  };
+  s.mic = "On";
+  s.status = "Joined";
+  s.people = [{ peerId: "self", isSelf: true, isMuted: false }, peer];
+  s.audio = {
+    running: true,
+    setMute() {},
+    mixer: {
+      flush() {
+        flushes++;
+      },
+    },
+    resetEncoder() {
+      resets++;
+    },
+  };
+  s.room = {
+    peerId: "self",
+    publicKey: "b".repeat(64),
+    isMuted: false,
+    peers: new Map([["p1", peer]]),
+    setMute(v) {
+      this.isMuted = v;
+    },
+    action(a) {
+      sent.push(a);
+      return 1;
+    },
+  };
+  const id = "f".repeat(24);
+  social.incoming(s, peer, { kind: "call", id });
+  t.ok(s.callRequest?.incoming);
+  social.incoming(s, peer, { kind: "hangup" });
+  t.absent(s.callRequest);
+  t.is(s.mic, "On");
+  t.is(s.room.isMuted, false);
+  t.is(resets, 0);
+  t.is(flushes, 0);
+
+  // Text-only sessions ignore incoming call requests.
+  s.audio.running = false;
+  social.incoming(s, peer, { kind: "call", id });
+  t.absent(s.callRequest);
+  s.audio.running = true;
+
+  // Names with spaces work in /friend, /call, /answer and /whisper.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paron-spaces-"));
+  t.teardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const profile = new Profile(dir);
+  const app = { session: s, profile };
+  social.execute(app, "friend", "Jane Doe #" + peer.key);
+  t.is(profile.data.friends[peer.key]?.name, "Jane Doe");
+
+  // Save failure rolls back friends state and leaves no orphan .tmp files.
+  const blocker = path.join(dir, "blocked");
+  fs.mkdirSync(blocker);
+  const badProfile = new Profile(dir);
+  badProfile.file = blocker;
+  t.exception(() =>
+    social.execute(
+      { session: s, profile: badProfile },
+      "unfriend",
+      "#" + peer.key,
+    ),
+  );
+  t.ok(badProfile.data.friends[peer.key]);
+  t.alike(
+    fs.readdirSync(dir).filter((f) => f.endsWith(".tmp")),
+    [],
+  );
+
+  social.incoming(s, peer, { kind: "call", id });
+  social.execute(app, "answer", "Jane Doe");
+  t.is(s.room.voiceTarget, peer);
+  t.ok(s.privateCall);
+  social.execute(app, "hangup", "");
+  t.absent(s.room.voiceTarget);
+  social.execute(app, "whisper", "Jane Doe");
+  t.is(s.room.voiceTarget, peer);
+  t.is(
+    sent.some((a) => a.kind === "answer" && a.id === id),
+    true,
+  );
+});

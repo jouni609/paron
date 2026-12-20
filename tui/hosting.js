@@ -15,38 +15,60 @@ async function counts(app) {
   const swarm = new Swarm(
     app.options.bootstrap ? { bootstrap: app.options.bootstrap } : {},
   );
+  const queries = new Set();
+  let stopped = false;
+  const abort = () => {
+    stopped = true;
+    for (const query of queries) query.destroy();
+    queries.clear();
+  };
   app.counting = true;
+  app.stopCounts = abort;
   app.estimates = new Map();
   app.lobbyAction("favorites");
   const queue = app.favorites.slice();
   const scan = async () => {
-    while (queue.length && app.mode === "favorites") {
+    while (queue.length && app.mode === "favorites" && !stopped) {
       const { code } = queue.shift();
       const query = swarm.dht.lookup(Buffer.from(code, "hex"));
+      queries.add(query);
       const keys = new Set();
       const timer = setTimeout(() => query.destroy(), 5000);
+      timer.unref();
       try {
         for await (const reply of query) {
           for (const peer of reply.peers) {
             keys.add(peer.publicKey.toString("hex"));
           }
         }
-        app.estimates.set(code, "~" + keys.size);
+        if (app.mode === "favorites" && !stopped) {
+          app.estimates.set(code, "~" + keys.size);
+        }
       } catch {
-        app.estimates.set(code, "?");
+        if (app.mode === "favorites" && !stopped) {
+          app.estimates.set(code, "?");
+        }
       } finally {
+        queries.delete(query);
         clearTimeout(timer);
         app.paint();
       }
     }
   };
-  try {
-    await Promise.all([scan(), scan(), scan()]);
-  } finally {
-    app.counting = false;
-    await swarm.destroy();
-    app.paint();
-  }
+  const running = (async () => {
+    try {
+      await Promise.all([scan(), scan(), scan()]);
+    } finally {
+      abort();
+      app.counting = false;
+      if (app.stopCounts === abort) app.stopCounts = null;
+      await swarm.destroy().catch(() => {});
+      if (app.countClose === running) app.countClose = null;
+      app.paint();
+    }
+  })();
+  app.countClose = running;
+  return await running;
 }
 const room = {
   room: "Roster, topic and pin",
@@ -108,8 +130,9 @@ function execute(app, op, arg) {
     return;
   }
   if (["approve", "deny"].includes(op)) {
+    const query = arg.toLowerCase();
     const requests = [...h.waiting].filter(
-      ([key, req]) => arg === "#" + key || req.name === arg,
+      ([key, req]) => arg === "#" + key || req.name.toLowerCase() === query,
     );
     if (requests.length !== 1) {
       throw Error("Choose one name or #key from /requests");

@@ -103,8 +103,14 @@ async function quit() {
   done = true;
   const picker = app.picker;
   picker?.finish("", true);
+  app.stopCounts?.();
   restore();
-  await Promise.all([picker?.closing, app.closing, app.session?.close()]);
+  await Promise.all([
+    picker?.closing,
+    app.closing,
+    app.countClose,
+    app.session?.close(),
+  ]);
 }
 let profile;
 if (!values.demo) {

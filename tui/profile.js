@@ -14,8 +14,15 @@ function read(file, fallback) {
 function write(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = file + "." + crypto.randomUUID() + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw error;
+  }
 }
 
 // The Noise key is optional. Its public half identifies a connection, never

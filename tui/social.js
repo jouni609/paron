@@ -74,10 +74,23 @@ function route(s, peer, call = false) {
   );
 }
 function hangup(s, notify = true) {
-  const peer = s.room.voiceTarget || s.callRequest?.peer;
+  const active = !!s.room.voiceTarget;
+  const req = s.callRequest;
+  const peer = s.room.voiceTarget || req?.peer;
   if (notify && peer) s.room.action({ kind: "hangup" }, peer);
   s.callRequest = null;
-  route(s, null);
+  if (active) return route(s, null);
+  if (req) {
+    s.log(
+      "",
+      notify
+        ? req.incoming
+          ? "Call request declined"
+          : "Call request cancelled"
+        : req.peer.name +
+            (req.incoming ? " cancelled the call" : " declined the call"),
+    );
+  }
 }
 function depart(s, p) {
   if (s.callRequest?.peer === p) s.callRequest = null;
@@ -146,6 +159,7 @@ function incoming(s, p, a) {
       if (
         !s.room.voiceTarget &&
         !s.callRequest &&
+        s.audio?.running &&
         typeof a.id === "string" &&
         /^[a-f0-9]{24}$/.test(a.id)
       ) {
@@ -177,8 +191,16 @@ function incoming(s, p, a) {
       }
       break;
     case "hangup":
-      if (s.room.voiceTarget === p || s.callRequest?.peer === p) {
+      if (s.room.voiceTarget === p) {
         hangup(s, false);
+      } else if (s.callRequest?.peer === p) {
+        const incomingRequest = s.callRequest.incoming;
+        s.callRequest = null;
+        s.log(
+          "",
+          p.name +
+            (incomingRequest ? " cancelled the call" : " declined the call"),
+        );
       }
       break;
     case "edit":
@@ -217,8 +239,7 @@ function message(s, cmd, arg, m) {
 }
 function execute(app, cmd, arg) {
   const s = app.session;
-  const [who, ...rest] = arg.split(/\s+/);
-  const text = rest.join(" ");
+  const [who] = arg.split(/\s+/);
   const note = (t) => {
     if (s) s.log("", t);
     else app.error = t;
@@ -264,19 +285,34 @@ function execute(app, cmd, arg) {
   }
   if (cmd === "friend" || cmd === "unfriend") {
     const profile = contacts(app);
-    if (cmd === "unfriend") delete profile.data.friends[arg.replace(/^#/, "")];
-    else {
-      const p = target(s, who);
-      if (!p.persistent || p.key !== text.replace(/^#/, "")) {
+    let key, previous;
+    if (cmd === "unfriend") {
+      key = arg.replace(/^#/, "");
+      previous = profile.data.friends[key];
+      delete profile.data.friends[key];
+    } else {
+      const cut = arg.lastIndexOf(" ");
+      const whoTarget = cut > 0 ? arg.slice(0, cut).trim() : "";
+      const keyArg = cut > 0 ? arg.slice(cut + 1).replace(/^#/, "") : "";
+      const p = target(s, whoTarget);
+      if (!p.persistent || p.key !== keyArg) {
         throw Error("Verify the full persistent key first");
       }
-      profile.data.friends[p.key] = {
+      key = p.key;
+      previous = profile.data.friends[key];
+      profile.data.friends[key] = {
         name: p.name,
         volume: s.volumes.get(p.peerId) ?? 100,
         pan: s.pans.get(p.peerId),
       };
     }
-    profile.save();
+    try {
+      profile.save();
+    } catch (error) {
+      if (previous === undefined) delete profile.data.friends[key];
+      else profile.data.friends[key] = previous;
+      throw error;
+    }
     return note("Friends updated");
   }
   if (cmd === "away" || cmd === "back") {
@@ -302,7 +338,7 @@ function execute(app, cmd, arg) {
     return message(s, cmd, arg, msg);
   }
   if (cmd === "hangup") return hangup(s);
-  const p = target(s, who);
+  const p = target(s, cmd === "dm" ? who : arg);
   if (cmd === "dm") {
     const body = arg.slice(who.length).trim();
     if (!body || body.length > 1024) throw Error("Usage: /dm name message");
@@ -356,6 +392,7 @@ module.exports = {
   execute,
   incoming,
   depart,
+  hangup,
   quote,
   message,
   target,

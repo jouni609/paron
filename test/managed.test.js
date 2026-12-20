@@ -124,3 +124,195 @@ test("owner approves authenticated keys and channel changes constrain voice", as
   t.absent(b.managed.local);
   t.ok(b.isMuted);
 });
+test("hosted rooms reject cleanly without leaking links, support grace reconnect and channel transitions", async (t) => {
+  const local = await net(3);
+  const { EventEmitter } = require("node:events");
+  const { Session } = require("../tui/session");
+  const social = require("../tui/social");
+  const backend = {
+    open: () =>
+      Object.assign(new EventEmitter(), {
+        start() {},
+        quit() {},
+        write() {
+          return true;
+        },
+      }),
+  };
+  const hostSession = new Session(false, backend);
+  const guestSession = new Session(false, backend);
+  const extra = new Room({ bootstrap: local.bootstrap, name: "Extra" });
+  const intruder = new Room({ bootstrap: local.bootstrap, name: "Intruder" });
+  t.teardown(async () => {
+    await Promise.all([
+      hostSession.close(),
+      guestSession.close(),
+      extra.leave(),
+      intruder.leave(),
+    ]);
+    await local.destroy();
+  });
+
+  // Host starts unmuted and must stay unmuted when the first guest joins.
+  hostSession.host = true;
+  await hostSession.start("Host", "ignored", true, local.bootstrap);
+  hostSession.openAudio(null);
+  hostSession.setTalking(true);
+  t.is(hostSession.mic, "On");
+  t.is(hostSession.room.isMuted, false);
+
+  // Whitespace-padded hosted links work directly in Room.join().
+  const rawLink = hostSession.room.managed.link;
+  await guestSession.start(
+    "Guest",
+    "  " + rawLink + "  ",
+    true,
+    local.bootstrap,
+  );
+  await until(() => guestSession.people.length === 2);
+  t.is(hostSession.mic, "On");
+  t.is(hostSession.room.isMuted, false);
+
+  // Host cannot save own hosted room as a guest favorite link.
+  const hostApp = new App(
+    { name: "Host", textOnly: true },
+    () => {},
+    () => {},
+    () => {},
+  );
+  hostApp.session = hostSession;
+  hostApp.toggleFavorite();
+  t.is(hostApp.favorites.length, 0);
+
+  // Switching voice channel clears active private voice on both sides.
+  guestSession.openAudio(null);
+  await until(() =>
+    [...hostSession.room.peers.values()].every((p) => p.listening),
+  );
+  social.execute({ session: hostSession }, "call", "Guest");
+  await until(() => guestSession.callRequest);
+  social.execute({ session: guestSession }, "answer", "Host");
+  await until(() => hostSession.privateCall && guestSession.privateCall);
+  hostSession.room.managed.command("channel", "games/one");
+  await until(
+    () => !hostSession.room.voiceTarget && !guestSession.room.voiceTarget,
+  );
+  t.absent(hostSession.privateCall);
+  t.absent(guestSession.privateCall);
+
+  // Case-insensitive /approve works on locked rooms.
+  const host = hostSession.room.managed;
+  host.command("lock", "");
+  await extra.join(" " + rawLink + " ");
+  await until(() => host.waiting.has(extra.publicKey));
+  require("../tui/hosting").execute(hostApp, "approve", "extra");
+  await until(() => extra.peers.size === 2);
+
+  // Grace reconnect restores admin role after an involuntary drop even when locked & ticket expired.
+  host.command("admin", extra.publicKey);
+  await until(() => extra.managed.local?.role === "admin");
+  for (const key of host.tokens.keys()) host.tokens.set(key, Date.now() - 1);
+  // Drop only the link to the owner without sending goodbye.
+  const extraOwnerLink = extra.managed.links.get(hostSession.room.publicKey);
+  extraOwnerLink.conn.destroy();
+  await until(() => host.grace.has(extra.publicKey));
+  // Re-attach using a fresh mock connection carrying the same authenticated key.
+  const { Duplex } = require("node:stream");
+  const crypto = require("node:crypto");
+  const hash = crypto.randomBytes(32);
+  let sA, sB;
+  sA = new Duplex({
+    read() {},
+    write(chunk, _enc, cb) {
+      sB.push(chunk);
+      cb();
+    },
+  });
+  sB = new Duplex({
+    read() {},
+    write(chunk, _enc, cb) {
+      sA.push(chunk);
+      cb();
+    },
+  });
+  sA.isInitiator = false;
+  sB.isInitiator = true;
+  sA.handshakeHash = sB.handshakeHash = hash;
+  sA.remotePublicKey = Buffer.from(extra.publicKey, "hex");
+  sB.remotePublicKey = Buffer.from(hostSession.room.publicKey, "hex");
+  hostSession.room._handleConnection(sA);
+  extra._handleConnection(sB);
+  await until(
+    () =>
+      host.members.get(extra.publicKey)?.role === "admin" &&
+      extra.managed.local?.role === "admin",
+  );
+
+  // Expired/invalid ticket rejection closes socket, frees host.links, and keeps rejection status on guest.
+  const beforeLinks = host.links.size;
+  await intruder.join(rawLink);
+  await until(() => intruder.managed.status.includes("expired"));
+  await wait(80);
+  t.is(host.links.size, beforeLinks);
+  t.absent(host.links.has(intruder.publicKey));
+  t.ok(intruder.managed.status.includes("expired"));
+});
+test("managed simultaneous open tie-breaker keeps the same link on both sides", async (t) => {
+  const { Duplex } = require("node:stream");
+  const crypto = require("node:crypto");
+  function pairStreams(keyA, keyB) {
+    const hash = crypto.randomBytes(32);
+    let a, b;
+    a = new Duplex({
+      read() {},
+      write(chunk, _enc, cb) {
+        b.push(chunk);
+        cb();
+      },
+    });
+    b = new Duplex({
+      read() {},
+      write(chunk, _enc, cb) {
+        a.push(chunk);
+        cb();
+      },
+    });
+    a.isInitiator = true;
+    b.isInitiator = false;
+    a.handshakeHash = b.handshakeHash = hash;
+    a.remotePublicKey = Buffer.from(keyB, "hex");
+    b.remotePublicKey = Buffer.from(keyA, "hex");
+    return [a, b];
+  }
+  const hostRoom = new Room({ name: "Host", host: true });
+  const guestRoom = new Room({ name: "Guest" });
+  const Managed = require("../lib/managed");
+  hostRoom.publicKey = "1".repeat(64);
+  hostRoom.peerId = hostRoom.publicKey;
+  hostRoom.managed = new Managed(hostRoom, null);
+  hostRoom.topic = hostRoom.managed.topic;
+  hostRoom.roomCode = hostRoom.topic.toString("hex");
+  guestRoom.publicKey = "2".repeat(64);
+  guestRoom.peerId = guestRoom.publicKey;
+  guestRoom.managed = new Managed(guestRoom, hostRoom.managed.link);
+  guestRoom.topic = guestRoom.managed.topic;
+  guestRoom.roomCode = guestRoom.topic.toString("hex");
+  t.teardown(async () => {
+    await Promise.all([hostRoom.leave(), guestRoom.leave()]);
+  });
+  // conn1: Host ("111...") initiated -> Guest ("222..."), must win on both sides.
+  const [c1h, c1g] = pairStreams(hostRoom.publicKey, guestRoom.publicKey);
+  // conn2: Guest initiated -> Host, must be dropped on both sides.
+  const [c2g, c2h] = pairStreams(guestRoom.publicKey, hostRoom.publicKey);
+  hostRoom._handleConnection(c1h);
+  guestRoom._handleConnection(c2g);
+  hostRoom._handleConnection(c2h);
+  guestRoom._handleConnection(c1g);
+  await until(() => hostRoom.peers.size === 1 && guestRoom.peers.size === 1);
+  await wait(30);
+  t.is(hostRoom.managed.links.get(guestRoom.publicKey)?.conn, c1h);
+  t.is(guestRoom.managed.links.get(hostRoom.publicKey)?.conn, c1g);
+  t.ok(c2h.destroyed || c2g.destroyed);
+  t.absent(c1h.destroyed);
+  t.absent(c1g.destroyed);
+});

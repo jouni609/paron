@@ -75,6 +75,21 @@ test("a pasted private command needs review before sending and never enters publ
   t.is(app.query, "dm B secret");
   t.absent(app.draft);
   t.absent(app.sent.length);
+
+  // Other extension commands (e.g. /accept) are also intercepted from chat.
+  app.mode = "chat";
+  app.key({ paste: "/accept deadbeef00" });
+  app.key("return");
+  t.is(app.mode, "commands");
+  t.is(app.query, "accept deadbeef00");
+  t.absent(app.draft);
+
+  // Uppercase command with arguments is not wiped on Right arrow, and leading space still matches.
+  app.query = "DM B secret";
+  app.key("right");
+  t.is(app.query, "DM B secret");
+  app.query = " dm B secret";
+  t.is(app.commands[0]?.[0], "dm");
 });
 async function until(predicate) {
   const end = Date.now() + 7000;

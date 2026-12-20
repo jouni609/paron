@@ -182,10 +182,14 @@ class Session extends EventEmitter {
     };
     room.on("notice", (msg) => this.log("", msg));
     room.on("channel", (channel) => {
-      this.stopKeys();
-      this.setTalking(false);
-      this.audio?.mixer.flush();
-      if (this.audio?.running) this.audio.resetEncoder(this.bitrate);
+      const wasPrivate = !!room.voiceTarget;
+      if (wasPrivate || this.callRequest) social.hangup(this, !!channel);
+      if (!wasPrivate) {
+        this.stopKeys();
+        this.setTalking(false);
+        this.audio?.mixer.flush();
+        if (this.audio?.running) this.audio.resetEncoder(this.bitrate);
+      }
       if (channel) this.log("", "Voice · " + channel + " · mic muted");
     });
     room.on("roster", () => {
@@ -196,6 +200,17 @@ class Session extends EventEmitter {
       }
       this.pin = h.pin;
       this.topicText = h.topicText;
+      if (
+        h.local &&
+        ((room.voiceTarget &&
+          room.peers.get(room.voiceTarget.peerId) === room.voiceTarget &&
+          !h.sameChannel(room.voiceTarget)) ||
+          (this.callRequest && !h.sameChannel(this.callRequest.peer)))
+      ) {
+        const peerName = (room.voiceTarget || this.callRequest.peer).name;
+        social.hangup(this, true);
+        this.log("", peerName + " switched voice channel");
+      }
       if (this.audio) {
         for (const p of room.peers.values()) {
           if (!h.sameChannel(p) && this.audio.mixer.inputs.has(p.peerId)) {
@@ -579,7 +594,7 @@ class Session extends EventEmitter {
     this.warningUntil = this.loudTicks = 0;
     this.warning = false;
     if (muted) this.audio?.setMute(true);
-    this.room?.setMute(muted);
+    if (this.room && this.room.isMuted !== muted) this.room.setMute(muted);
     if (this.people[0]) this.people[0].isMuted = muted;
     this.changed();
   }
