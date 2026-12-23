@@ -58,16 +58,20 @@ async function measure(delay, drop) {
       const receive = a.receiveOpus.bind(a);
       let counter = 0;
       const stamps = new WeakMap();
-      a.receiveOpus = (id, data, target) => {
+      const lost = new Map();
+      a.receiveOpus = (id, data, target, missing = 0) => {
         const n = Math.floor(counter++ / 3);
         if (drop && n % drop === 0) {
           injected++;
+          lost.set(id, (lost.get(id) || 0) + 1);
           return;
         }
+        missing += lost.get(id) || 0;
+        lost.delete(id);
         const sent = times.get(id + data.toString("base64"));
         const deliver = () => {
           if (!a.running) return;
-          receive(id, data, target);
+          receive(id, data, target, missing);
           const pcm = a.mixer.inputs.get(id)?.queue.at(-1)?.pcm;
           if (pcm && sent !== undefined) stamps.set(pcm, sent);
         };
@@ -119,6 +123,8 @@ async function measure(delay, drop) {
         gapsOver40ms: gaps,
         maxGapMs: round(maxGap),
         queueDrops: users.reduce((sum, s) => sum + s.audio.mixer.dropped, 0),
+        concealed: users.reduce((sum, s) => sum + s.audio.mixer.concealed, 0),
+        trimmed: users.reduce((sum, s) => sum + s.audio.mixer.trimmed, 0),
         cpuPercent: round(cpuPercent),
         peakMiB: round(peak / 1048576),
       }),

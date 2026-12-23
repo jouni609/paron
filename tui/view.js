@@ -772,6 +772,8 @@ function panel(ui, app, status) {
         ["Max queue now", stats.queueMs + " ms"],
         ["Peak queue", stats.peakQueueMs + " ms"],
         ["Queue drops", stats.queueDrops],
+        ["Concealed", stats.concealed],
+        ["Delay trims", stats.trimmed],
         ["Output skips", stats.outputSkips],
         ["Invalid packets", stats.invalidPackets],
       ].forEach(([a, b], i) =>

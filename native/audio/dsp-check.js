@@ -94,8 +94,11 @@ function checkMix() {
     }
     assert.deepEqual(c.read(now), js.read(now), "mix mismatch at tick " + tick);
   }
-  assert.throws(() => dsp.mix([frame(), NaN]));
-  assert.throws(() => dsp.mix([Buffer.alloc(1919), 1]));
+  const state = new Float64Array([1]);
+  assert.throws(() => dsp.mix([frame(), NaN], state));
+  assert.throws(() => dsp.mix([Buffer.alloc(1919), 1], state));
+  assert.throws(() => dsp.mix([frame(), 1]));
+  assert.throws(() => dsp.mix([frame(), 1], new Float64Array([0])));
   assert.throws(() => dsp.detect({}, frame(), 150));
   assert.throws(() => dsp.detect(dsp.newGate(), frame(), -1));
   console.log(

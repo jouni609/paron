@@ -73,12 +73,19 @@ static napi_value detect(napi_env env, napi_callback_info info) {
 }
 
 static napi_value mix(napi_env env, napi_callback_info info) {
-    size_t argc = 1;
-    napi_value args[1], result;
+    size_t argc = 2, count;
+    napi_value args[2], result;
+    napi_typedarray_type type;
+    void *state;
     uint32_t length;
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || !argc ||
         napi_get_array_length(env, args[0], &length) != napi_ok ||
         !length || length % 2) return invalid(env, "Expected frame/gain pairs");
+    if (argc != 2 ||
+        napi_get_typedarray_info(env, args[1], &type, &count, &state, NULL, NULL) != napi_ok ||
+        type != napi_float64_array || count != 1) return invalid(env, "Expected limiter state");
+    double *limiter = state;
+    if (!(*limiter > 0 && *limiter <= 1)) return invalid(env, "Invalid limiter state");
     float sum[PARON_SAMPLES] = {0};
     double gain = 0;
     for (uint32_t i = 0; i < length; i += 2) {
@@ -93,7 +100,7 @@ static napi_value mix(napi_env env, napi_callback_info info) {
     }
     void *out;
     if (napi_create_buffer(env, PARON_BYTES, &out, &result) != napi_ok) return NULL;
-    paron_render(sum, length > 2 || gain > 1, out);
+    paron_render(sum, length > 2 || gain > 1 || *limiter < 1 ? limiter : NULL, out);
     return result;
 }
 

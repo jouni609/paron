@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Conceal lost and late voice frames with Opus and fade out interrupted speech. Voices no longer cut to silence in the middle of a word.
+- Return delay that builds up after network stalls by removing single frames, in quiet spots when possible, and blend across every removed frame.
+- Limit overlapping voices with a shared gain instead of flattening peaks. Ramp level changes in stereo. Rebuild the native DSP module for the same mono result.
+- Encode at 48 and 96 kbps with less dependence on earlier frames for faster recovery after a gap.
 - Alpha.10 adds optional persistent keys, friends and local listening preferences, private messages and calls, presence, message actions and optional public history.
 - Alpha.11 adds owner-managed rooms with approval, roles, expiring invitations, moderation, voice channels and room notices. Favorite counts distinguish estimates from last observations.
 - Beta.1 adds approved file transfers, link previews, highlighted code, polls, ready checks, group timers, speaker view, avatars, themes, connection diagnostics and a local call soak test.

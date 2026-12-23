@@ -47,6 +47,19 @@ test("timing accepts wrapping counters, ignores stale data, pauses and pre-roll"
   t.is(link.jitter, 0);
   t.is(link.receive(Buffer.alloc(8), 0), null);
 });
+test("only short holes in running speech count as missing frames", (t) => {
+  const link = new Link(0);
+  const missing = (seq, sent) => {
+    link.receive(envelope(Buffer.from([1]), seq, sent), sent);
+    return link.missing;
+  };
+  t.is(missing(7, 0), 0);
+  t.is(missing(8, 20), 0);
+  t.is(missing(10, 60), 1);
+  t.is(missing(14, 140), 3);
+  t.is(missing(19, 240), 0);
+  t.is(missing(21, 900), 0);
+});
 test("jitter raises the bounded target and sustained stability brings it back", (t) => {
   const link = new Link(0);
   for (let i = 0; i < 60; i++) {

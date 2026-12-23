@@ -61,15 +61,21 @@ Each peer has a six-frame FIFO (120 ms of audio). PortAudio takes 10 ms blocks w
 
 For timed peers
 the start target is 20, 40 or 60 ms per talk burst. It changes after the
-queue runs dry, without stretching speech in progress. When packets arrive together, queued audio behind the first frame also counts toward the target. Actual playout
+queue runs dry. When packets arrive together, queued audio behind the first frame also counts toward the target. Actual playout
 also depends on the shared mixer tick and device. With compatible peers, encrypted voice datagrams carry an extra copy of the preceding frame when it fits and is at most 60 ms old. This can nearly double the Opus payload per listener. The next packet can repair an isolated loss if it arrives in time. Consecutive losses and a missing final packet can still cause gaps. Set `PARON_VOICE=stream` before launch to compare the ordered route or reduce traffic.
+
+When the queue runs dry or up to three frames are lost, the Opus decoder extends the last sound for up to 60 ms and the last frame fades to silence. A late packet then continues the same burst with 20 ms more delay and raises the start target of later bursts by 20 ms, up to 80 ms in total. The extra margin is given up after ten seconds without a late packet. When the queue has stayed deeper than its target for a second, the mixer removes one frame, waiting up to two seconds for a quiet one. A 5 ms blend covers each removed or displaced frame. `/stats` counts concealed frames and delay trims.
+
+At 48 and 96 kbps the encoder expects 10 percent loss. Frames depend less on earlier ones, which costs about 1 dB of clean signal accuracy at 48 kbps in a synthetic test. At 24 kbps it expects none.
 
 Paron uses Opus restricted low delay at all three bitrates. Run `npm run audio:check` for synthetic signal alignment, gate and playback checks. Codec alignment excludes the 20 ms frame collection time, network and device buffers.
 
 Paron uses the pinned OpusScript 0.1.1 WASM handler with its own buffers. Its binding stores each PCM byte in a 16-bit slot. The adapter reserves both bytes per slot and addresses each allocation by byte offset. All encoders and decoders share one WASM heap. Growing it detaches existing typed array views, so the adapter keeps only pointers and creates its view on each use. Recheck that interface when upgrading OpusScript.
 
 In mono at 100% a single decoded voice goes straight through. Overlapping voices
-are summed with soft peak limiting above 30000 in signed 16-bit PCM.
+are summed. Above 30000 in signed 16-bit PCM a peak limiter turns down the
+whole mix, both stereo channels alike, and recovers with a time constant of
+about 125 ms. It never raises a level or balances voices against each other.
 Paron adds no noise suppression, EQ or automatic gain control.
 Set the voice threshold to 0 for continuous transmission while unmuted.
 Otherwise a gate opens at the chosen threshold and stays open while the

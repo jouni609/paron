@@ -286,7 +286,9 @@ Use **/stats** in an active audio room to see the device backend and mixer
 implementation. The queue numbers show the longest current per-peer PCM
 queue and the largest one observed since audio startup, in milliseconds.
 They exclude device and network delay. Queue drops count stale or displaced
-frames. Output skips count reported playback ring overflows. PortAudio does not expose hardware underrun counts here. The panel updates on UI events and resets when audio
+frames. Concealed counts frames filled in for lost or late audio, including
+the short fade after each burst. Delay trims count frames removed to shorten
+the queue. Output skips count reported playback ring overflows. PortAudio does not expose hardware underrun counts here. The panel updates on UI events and resets when audio
 restarts. It does not poll the device or measure end-to-end latency.
 The TUI is currently a Node entry point. Bare standalone builds
 still target the original CLI.

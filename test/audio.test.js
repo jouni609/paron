@@ -24,8 +24,8 @@ test("single voice passes through, overlapping signals add and peaks stay in ran
     else {
       t.ok(
         Math.sign(result) === Math.sign(value) &&
-          Math.abs(result) > 30000 &&
-          Math.abs(result) <= 32767,
+          Math.abs(result) > 29000 &&
+          Math.abs(result) <= 30000,
       );
     }
     t.is(m.read(60), null);
@@ -54,7 +54,11 @@ test("stereo seats spread mono PCM without moving voices during pauses", (t) => 
   m.volume("first", 2);
   both("first", 32000, 80);
   both("second", 32000, 80);
-  t.ok(samples(80).every((x) => x > 30000 && x <= 32767));
+  // Both channels turn down together, so voices keep their positions.
+  const loud = samples(80);
+  t.ok(loud.slice(-2).every((x) => x > 1000 && x <= 30000));
+  t.is(Math.max(...loud.slice(-2)), 30000);
+  t.is(m.read(90), null);
   m.inputs.delete("second");
   both("first", 500, 100);
   t.alike(samples(100).slice(-2), [1000, 1000]);
@@ -200,8 +204,9 @@ test("real playout timer coalesces two simultaneous Opus streams and idles", asy
     a.receiveOpus("A", packet);
     a.receiveOpus("B", packet);
   }
-  await new Promise((resolve) => setTimeout(resolve, 130));
-  t.is(writes, 3);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  // Three frames, then 60 ms of fading replacement audio.
+  t.is(writes, 6);
   t.is(a.timer, null);
   a.stop();
 });
@@ -238,6 +243,8 @@ test("audio diagnostics separate overflow, expiry, blocked output and invalid in
     queueMs: 0,
     peakQueueMs: 120,
     queueDrops: 8,
+    concealed: 0,
+    trimmed: 0,
     outputSkips: 0,
     invalidPackets: 1,
   });
@@ -272,4 +279,132 @@ test("flushing playback also discards a half-written frame", (t) => {
   t.alike(mixer.readBlock(0, 2), Buffer.from([1, 2]));
   mixer.flush();
   t.is(mixer.readBlock(10, 2), null);
+});
+
+function tone(index, amplitude = 8000) {
+  const pcm = Buffer.alloc(1920);
+  for (let i = 0; i < 960; i++) {
+    const at = (index * 960 + i) / 48000;
+    pcm.writeInt16LE(
+      Math.round(Math.sin(2 * Math.PI * 210 * at) * amplitude),
+      2 * i,
+    );
+  }
+  return pcm;
+}
+
+// A receiver on a virtual clock with one real encoder.
+function receiver() {
+  let now = 0;
+  const audio = new Audio({ clock: { now: () => now } });
+  const codec = new Codec();
+  audio.running = true;
+  audio.backend = { deviceClock: true };
+  audio.ao = { quit() {} };
+  const packets = Array.from(
+    { length: 40 },
+    (_, i) => codec.encodeChunks(tone(i))[0].buffer,
+  );
+  codec.destroy();
+  return {
+    audio,
+    receive: (i, missing) => audio.receiveOpus("a", packets[i], 0, missing),
+    play() {
+      const pcm = audio.mixer.read(now);
+      now += 20;
+      return pcm;
+    },
+  };
+}
+
+test("lost frames are filled in without a gap, an extra delay or a double fill", (t) => {
+  const { audio, receive, play } = receiver();
+  for (let i = 0; i < 10; i++) {
+    receive(i);
+    play();
+  }
+  // Playback runs dry first and covers the loss. The packet must not repeat it.
+  t.ok(Codec.calculateRMS(play()) > 1500);
+  receive(11, 1);
+  t.is(audio.getStats().concealed, 1);
+  t.is(audio.getStats().queueMs, 20);
+  play();
+  // With audio in the queue the receiver fills the hole in decoding order.
+  receive(12);
+  receive(13);
+  receive(16, 2);
+  t.is(audio.getStats().concealed, 3);
+  t.is(audio.getStats().queueMs, 100);
+  for (let i = 0; i < 5; i++) t.ok(Codec.calculateRMS(play()) > 1500);
+  audio.stop();
+});
+
+test("a voice that stops fades to silence and the next burst rises from it", (t) => {
+  const { audio, receive, play } = receiver();
+  for (let i = 0; i < 10; i++) {
+    receive(i);
+    play();
+  }
+  const tail = [play(), play(), play()];
+  t.ok(tail.every(Boolean));
+  t.is(tail[2].readInt16LE(1918), 0);
+  t.is(play(), null);
+  t.is(play(), null);
+  receive(20);
+  t.ok(Math.abs(play().readInt16LE(0)) < 100);
+  audio.stop();
+});
+
+test("delay left by a stall is removed once without a click", (t) => {
+  const mixer = new Mixer(1920);
+  let sent = 0;
+  const out = [];
+  for (let i = 0; i < 4; i++) mixer.push("a", tone(sent++), 0);
+  for (let tick = 0; tick < 400; tick++) {
+    out.push(mixer.read(tick * 20));
+    mixer.push("a", tone(sent++), tick * 20 + 1);
+  }
+  t.ok(mixer.inputs.get("a").queue.length <= 2);
+  t.is(mixer.trimmed, 2);
+  t.is(mixer.dropped, 0);
+  const pcm = Buffer.concat(out);
+  let jump = 0;
+  for (let i = 2; i < pcm.length; i += 2) {
+    jump = Math.max(
+      jump,
+      Math.abs(pcm.readInt16LE(i) - pcm.readInt16LE(i - 2)),
+    );
+  }
+  // The tone itself moves up to 220 per sample.
+  t.ok(jump < 300, "largest step " + jump);
+});
+
+test("loud overlapping voices are turned down together instead of distorted", (t) => {
+  const mixer = new Mixer(1920);
+  let mixed;
+  for (let i = 0; i < 20; i++) {
+    for (const id of ["a", "b", "c"]) mixer.push(id, tone(i, 16000), i * 20);
+    mixed = mixer.read(i * 20);
+  }
+  // The same waveform at a lower level. Flattened peaks would differ.
+  const clean = tone(19, 30000);
+  let error = 0;
+  for (let i = 0; i < 1920; i += 2) {
+    error = Math.max(
+      error,
+      Math.abs(mixed.readInt16LE(i) - clean.readInt16LE(i)),
+    );
+  }
+  t.ok(error < 1500, "largest error " + error);
+  // A remaining voice returns to full level instead of jumping there.
+  const levels = [];
+  for (let i = 20; i < 100; i++) {
+    mixer.push("a", tone(i, 16000), i * 20);
+    levels.push(Codec.calculateRMS(mixer.read(i * 20)));
+  }
+  t.ok(levels[0] < 9000 && levels[0] > 7000);
+  t.is(
+    Math.round(levels.at(-1)),
+    Math.round(Codec.calculateRMS(tone(99, 16000))),
+  );
 });
