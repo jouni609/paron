@@ -187,6 +187,96 @@ test("short output stalls preserve the next frame and teardown stops playback", 
   a.stop();
   t.is(sink.listenerCount("drain"), 0);
 });
+test("repeated late timer callbacks preserve cadence and all queued speech", (t) => {
+  let now = 0,
+    deadline;
+  const audio = new Audio({ clock: { now: () => now } });
+  audio.running = true;
+  const played = [];
+  audio.ao = {
+    write(pcm) {
+      played.push(pcm.readInt16LE());
+      return true;
+    },
+    quit() {},
+  };
+  // Simulate one timer turn at a time, including the 1 ms scheduling floor.
+  audio.schedule = (at) => {
+    deadline = at;
+    audio.timer = {};
+  };
+  const expected = Array.from({ length: 240 }, (_, i) => i + 1);
+  let sent = 0,
+    ticks = 0;
+  while (sent < expected.length || audio.timer) {
+    const arrival = sent < expected.length ? sent * 20 : Infinity;
+    const late = ticks % 12 === 5 ? 24 : 0;
+    const wake = audio.timer ? Math.max(now + 1, deadline + late) : Infinity;
+    now = Math.min(arrival, wake);
+    if (arrival <= wake) {
+      audio.receivePCM("A", frame(expected[sent++]), 20);
+    } else {
+      if (++ticks > 300) throw Error("Playback did not idle");
+      audio.playbackTick(deadline);
+    }
+  }
+  t.is(audio.mixer.dropped, 0);
+  t.alike(played, expected);
+  t.ok(audio.mixer.highWater <= 3);
+  t.ok(now <= expected.length * 20 + 40);
+  audio.stop();
+});
+
+test("cumulative timer lateness is not a suspension of capture or playout", (t) => {
+  // The second tick is 129 ms late, but only 64 ms since the last write.
+  const first = Audio.nextDeadline(20, 105, 0);
+  t.is(first, 40);
+  t.is(Audio.nextDeadline(first, 169, 105), 69);
+  t.is(Audio.nextDeadline(69, 170, 169), 89);
+  // An actual process suspension cannot be replayed as a capture burst.
+  t.is(Audio.nextDeadline(89, 1170, 170), 1190);
+});
+
+test("after a long suspension stale audio expires and the timer starts fresh", (t) => {
+  const audio = new Audio({ clock: { now: () => 1000 } });
+  const deadlines = [],
+    played = [];
+  audio.running = true;
+  audio.schedule = (at) => deadlines.push(at);
+  audio.ao = {
+    write(pcm) {
+      played.push([pcm.readInt16LE(), pcm.readInt16LE(480)]);
+      return true;
+    },
+    quit() {},
+  };
+  audio.mixer.push("a", frame(24000), 0);
+  audio.mixer.push("a", frame(2), 990);
+  audio.playbackTick(20);
+  t.alike(played, [[0, 2]]);
+  t.alike(deadlines, [1020]);
+  t.is(audio.mixer.expired, 1);
+  t.is(audio.mixer.dropped, 1);
+  audio.stop();
+  audio.playbackTick(1020);
+  t.alike(deadlines, [1020]);
+});
+
+test("expired frames cannot trigger concealment or count as a fresh queue overflow", (t) => {
+  const mixer = new Mixer(1920);
+  mixer.conceal = () => frame(24000);
+  mixer.push("a", frame(100), 1);
+  mixer.read(21);
+  mixer.push("a", frame(200), 22);
+  t.is(mixer.read(500), null);
+  t.is(mixer.concealed, 0);
+  for (let i = 0; i < 6; i++) mixer.push("a", frame(300), 501 + i);
+  mixer.push("a", frame(400), 1000);
+  t.is(mixer.dropped, 7);
+  t.is(mixer.expired, 7);
+  t.is(mixer.read(1020).readInt16LE(480), 400);
+});
+
 test("real playout timer coalesces two simultaneous Opus streams and idles", async (t) => {
   const a = new Audio();
   a.running = true;
@@ -237,6 +327,7 @@ test("audio diagnostics separate overflow, expiry, blocked output and invalid in
   audio.receiveOpus("a", Buffer.alloc(0));
   audio.playFrame(20);
   audio.playFrame(200);
+  t.is(audio.mixer.expired, 7);
   t.alike(audio.getStats(), {
     backend: "offline",
     dsp: "JS",
@@ -357,15 +448,30 @@ test("a voice that stops fades to silence and the next burst rises from it", (t)
 
 test("delay left by a stall is removed once without a click", (t) => {
   const mixer = new Mixer(1920);
+  const consumed = [],
+    sources = [];
+  let trims = 0;
+  mixer.onDequeue = (id, frame, trimmed) => {
+    if (trimmed) trims++;
+    consumed.push(frame.pcm);
+  };
   let sent = 0;
   const out = [];
-  for (let i = 0; i < 4; i++) mixer.push("a", tone(sent++), 0);
+  function push(now) {
+    const pcm = tone(sent++);
+    sources.push(pcm);
+    mixer.push("a", pcm, now);
+  }
+  for (let i = 0; i < 4; i++) push(0);
   for (let tick = 0; tick < 400; tick++) {
     out.push(mixer.read(tick * 20));
-    mixer.push("a", tone(sent++), tick * 20 + 1);
+    push(tick * 20 + 1);
   }
   t.ok(mixer.inputs.get("a").queue.length <= 2);
   t.is(mixer.trimmed, 2);
+  t.is(trims, 2);
+  t.is(consumed.length, out.length + trims);
+  t.ok(consumed.every((pcm, i) => pcm === sources[i]));
   t.is(mixer.dropped, 0);
   const pcm = Buffer.concat(out);
   let jump = 0;

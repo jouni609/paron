@@ -3,6 +3,7 @@ const { once } = require("node:events");
 const createTestnet = require("hyperdht/testnet");
 const Room = require("../lib/room");
 const { Link, envelope } = require("../lib/timing");
+const Voice = require("../lib/voice");
 const Mixer = require("../lib/mixer");
 const Audio = require("../lib/audio");
 const Codec = require("../lib/codec");
@@ -137,6 +138,63 @@ test("ordered bursts count toward the start target without extra silence or fram
     t.is(gaps, expected);
   }
 });
+test("private voice, channels and listening pauses only number intended recipients", (t) => {
+  for (const datagrams of [false, true]) {
+    const room = new Room();
+    const listener = (id) => {
+      const rx = new Link(0);
+      const frames = [],
+        states = [];
+      const receive = (packet, now, repair) => {
+        const data = rx.receive(packet, now, repair);
+        if (data) frames.push(data[0]);
+      };
+      const peer = {
+        link: new Link(0),
+        channel: { drained: true },
+        messages: {
+          audio: { send: (packet) => receive(packet, 0) },
+          state: { send: (state) => states.push(state) },
+        },
+      };
+      if (datagrams) {
+        const decoder = new Voice(null, rx);
+        peer.voice = new Voice(null, peer.link);
+        peer.voice.until = Infinity;
+        peer.voice.send = (bytes) => {
+          decoder.receive(bytes, 0, receive);
+          return true;
+        };
+      }
+      room.peers.set(id, peer);
+      return { peer, rx, frames, states };
+    };
+    const b = listener("B"),
+      c = listener("C");
+    const send = (n) => room.broadcastAudio(Buffer.from([n]));
+    send(1);
+    room.voiceTarget = b.peer;
+    for (let i = 2; i < 12; i++) send(i);
+    room.voiceTarget = null;
+    send(12);
+    c.peer.listening = false;
+    send(13);
+    c.peer.listening = true;
+    send(14);
+    room.managed = { sameChannel: (peer) => peer === b.peer };
+    send(15);
+    room.managed = null;
+    send(16);
+    room.setMute(true);
+    t.alike(c.frames, [1, 12, 14, 16]);
+    t.is(b.frames.length, 16);
+    t.is(c.rx.gaps, 0);
+    t.is(c.peer.link.skipped, 0);
+    t.is(c.states.at(-1).nextSequence, 4);
+    t.is(b.states.at(-1).nextSequence, 16);
+  }
+});
+
 test("slow transport skips audio without delaying healthy peers", (t) => {
   const room = new Room();
   const sent = [];
@@ -157,6 +215,43 @@ test("slow transport skips audio without delaying healthy peers", (t) => {
   ]);
   t.is(room.networkStats()[1].skipped, 1);
 });
+test("a real stream skip counts once across wrap, mute and a listening pause", async (t) => {
+  const { a, b } = await pair(t, true, false);
+  const tx = a.peers.get(b.peerId);
+  const rx = b.peers.get(a.peerId);
+  tx.link.nextSequence = 0xfffffffe;
+  const send = async (value) => {
+    const heard = watch(b, "audio");
+    a.broadcastAudio(Buffer.from([value]));
+    t.is((await heard)[0].data[0], value);
+  };
+  await send(1);
+  const state = watch(a, "peer-state");
+  b.setListening(false);
+  await state;
+  a.broadcastAudio(Buffer.from([2]));
+  const resume = watch(a, "peer-state");
+  b.setListening(true);
+  await resume;
+  await send(3);
+  t.is(rx.link.sequence, 0xffffffff);
+  t.is(rx.link.gaps, 0);
+  const muted = watch(b, "peer-state");
+  a.setMute(true);
+  await muted;
+  t.is(rx.link.sequence, 0xffffffff);
+  a.setMute(false);
+  await send(4);
+  t.is(rx.link.sequence, 0);
+  const channel = tx.channel;
+  tx.channel = { drained: false };
+  a.broadcastAudio(Buffer.from([5]));
+  tx.channel = channel;
+  await send(6);
+  t.is(tx.link.skipped, 1);
+  t.is(rx.link.gaps, 1);
+});
+
 test("timed links measure RTT and carry Opus across a forced connection loss", async (t) => {
   const { a, b } = await pair(t);
   if (a.networkStats()[0].rtt === null) await watch(a, "network");

@@ -52,6 +52,12 @@ that content is safe to open. Transfer speed is limited by round trips.
 The v1 handshake negotiates timing per connection. Only when both clients
 advertise `timing: 1` does each Opus message include an eight-byte prefix
 (uint32 LE sequence number and monotonic send time in milliseconds).
+Each outgoing connection has its own sequence. A frame consumes a number
+only if that peer is listening and is an intended recipient on the same
+voice channel. A transport stall still consumes the number. The mute
+boundary uses that connection's next number. An in-flight frame received
+after a channel switch updates transport timing but cannot reach playback
+on the wrong channel.
 Older peers continue to exchange raw Opus. A stalled transport skips new
 audio for that peer until it drains. Other listeners keep receiving audio.
 

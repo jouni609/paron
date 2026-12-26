@@ -286,6 +286,9 @@ audio is available. Esc returns to the previous view, preserving your draft.
 | Repaired in    | Incoming frames restored from a later packet                       |
 
 These are per-connection measurements. Missing values appear as `--`.
+Updated senders number frames separately for each listener. Private audio
+sent to someone else, time in another channel and pauses in listening no
+longer increase your gap count. Older senders may still count those frames.
 Sequence gaps alone cannot establish packet loss. RTT does not include
 microphone capture, codec, mixing or speaker delay.
 

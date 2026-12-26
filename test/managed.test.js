@@ -124,6 +124,45 @@ test("owner approves authenticated keys and channel changes constrain voice", as
   t.absent(b.managed.local);
   t.ok(b.isMuted);
 });
+test("in-flight audio filtered at a channel switch is not a sequence gap", async (t) => {
+  const local = await net(3);
+  const opts = { bootstrap: local.bootstrap, datagrams: false };
+  const host = new Room({ ...opts, host: true });
+  const guest = new Room(opts);
+  t.teardown(async () => {
+    await Promise.all([host.leave(), guest.leave()]);
+    await local.destroy();
+  });
+  await host.join("test");
+  await guest.join(host.managed.link);
+  await until(() => guest.peers.size === 1);
+  const heard = [];
+  guest.on("audio", ({ data }) => heard.push(data[0]));
+  host.broadcastAudio(Buffer.from([1]));
+  await until(() => heard.length === 1);
+  // Hold a frame until the owner roster update reaches the receiver.
+  const messages = host.peers.get(guest.publicKey).messages;
+  const audio = messages.audio;
+  let delayed;
+  messages.audio = {
+    send: (packet) => {
+      delayed = packet;
+    },
+  };
+  host.broadcastAudio(Buffer.from([2]));
+  messages.audio = audio;
+  guest.managed.command("channel", "other");
+  await until(() => guest.managed.local.channel === "other");
+  audio.send(delayed);
+  host.broadcastAudio(Buffer.from([3]));
+  guest.managed.command("channel", "lobby");
+  await until(() => guest.managed.local.channel === "lobby");
+  host.broadcastAudio(Buffer.from([4]));
+  await until(() => heard.includes(4));
+  t.alike(heard, [1, 4]);
+  t.is(guest.networkStats()[0].gaps, 0);
+});
+
 test("hosted rooms reject cleanly without leaking links, support grace reconnect and channel transitions", async (t) => {
   const local = await net(3);
   const { EventEmitter } = require("node:events");

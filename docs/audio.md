@@ -57,7 +57,27 @@ The second command requires your own source folder. Put individual mono speech t
 
 The CLI and TUI mix 48 kHz mono Opus streams on a shared 20 ms clock.
 The TUI requests stereo playback from PortAudio and retries in mono if opening stereo fails. Use `--mono` for a mono comparison. A single input starts centered. As more inputs arrive, the first eight get fixed left/right positions. Further inputs share the center. Pauses preserve positions. When other inputs leave, the remaining input returns to center. Microphone and network audio remain mono. The stereo mixer runs in JS and can still use the native voice gate. The CLI and miniaudio backend retain mono playback.
-Each peer has a six-frame FIFO (120 ms of audio). PortAudio takes 10 ms blocks with one block queued and one write pending. Each 20 ms mix is split into two writes. The output device drives pacing. Silence keeps playback running between talk bursts. Other backends use an anchored timer. Short stalls leave speech queued. Oldest frames expire after 140 ms or when the queue fills.
+Each peer has a six-frame FIFO (120 ms of audio). PortAudio takes 10 ms blocks with one block queued and one write pending. Each 20 ms mix is split into two writes. The output device drives pacing. Silence keeps playback running between talk bursts. Timer-driven backends keep their original 20 ms deadlines through short stalls and yield between writes. A callback at least 120 ms late after a pause of at least 120 ms restarts the clock. When callbacks keep running late, catch-up is limited to one FIFO. The mixer discards frames older than 140 ms and displaces the oldest frame when the queue is full.
+
+Run `npm run test:soak -- 120 --details` to check all 12 directions of a
+four-person local call for two minutes per case. Add `--reverse` to run
+the delayed case first. That case removes one in every 100 received
+frames per direction before decoding. The test checks the remaining
+frame counts per direction and fails on unexpected losses. It reports
+queue overflow, expiry and intervals above 40 ms separately. It uses
+synthetic audio and timer-driven playback, excluding physical devices.
+Intentional delay trims are counted separately from dropped frames.
+The synthetic source uses the same bounded clock. After a suspension it
+extends the run instead of generating an unbounded burst. The report shows
+the total capture schedule shift in milliseconds. All planned frames are
+still required and expired or displaced frames still fail the test.
+
+Use `--transfer` to compare two local calls without injected loss. Both
+render a 100 × 30 terminal view every 100 ms. One also sends a generated
+4 MiB file through the normal offer, consent and acknowledgement flow.
+The script verifies the saved bytes in a temporary directory. The maximum
+render response measures timer lateness plus view generation. It excludes
+terminal output and physical keyboard latency.
 
 For timed peers
 the start target is 20, 40 or 60 ms per talk burst. It changes after the
