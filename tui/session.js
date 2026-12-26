@@ -185,12 +185,7 @@ class Session extends EventEmitter {
     room.on("channel", (channel) => {
       const wasPrivate = !!room.voiceTarget;
       if (wasPrivate || this.callRequest) social.hangup(this, !!channel);
-      if (!wasPrivate) {
-        this.stopKeys();
-        this.setTalking(false);
-        this.audio?.mixer.flush();
-        if (this.audio?.running) this.audio.resetEncoder(this.bitrate);
-      }
+      if (!wasPrivate) social.resetVoice(this);
       if (channel) this.log("", "Voice · " + channel + " · mic muted");
     });
     room.on("roster", () => {
@@ -581,7 +576,8 @@ class Session extends EventEmitter {
   setTalking(open) {
     if (
       open &&
-      ((this.callRequest && !this.callRequest.incoming) ||
+      ((this.room?.managed && !this.room.managed.local) ||
+        (this.callRequest && !this.callRequest.incoming) ||
         (this.room?.voiceTarget &&
           this.room.peers.get(this.room.voiceTarget.peerId) !==
             this.room.voiceTarget))

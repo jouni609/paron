@@ -75,14 +75,17 @@ function direct(s, p, text, mine) {
     key: p.key,
   });
 }
-function route(s, peer, call = false) {
-  if (peer && !s.audio?.running) throw Error("Voice unavailable");
+function resetVoice(s, peer = null, call = false) {
   s.stopKeys();
   s.setTalking(false);
   s.room.voiceTarget = peer;
   s.privateCall = call;
   s.audio?.mixer.flush();
   if (s.audio?.running) s.audio.resetEncoder(s.bitrate);
+}
+function route(s, peer, call = false) {
+  if (peer && !s.audio?.running) throw Error("Voice unavailable");
+  resetVoice(s, peer, call);
   s.log(
     "",
     peer
@@ -114,9 +117,9 @@ function hangup(s, notify = true) {
 function depart(s, p) {
   if (s.callRequest?.peer === p) s.callRequest = null;
   if (s.room.voiceTarget === p) {
-    // Retain the old object as an unreachable destination until explicit exit.
-    s.stopKeys();
-    s.setTalking(false);
+    // Managed rooms can reuse the very same peer object after readmission.
+    // Keep an unreachable destination until an explicit hangup.
+    resetVoice(s, { name: p.name }, s.privateCall);
     s.log("", "Private peer left. Use /hangup to return to room voice.");
   }
 }
@@ -391,8 +394,7 @@ function execute(app, cmd, arg) {
       incoming: false,
       expires: Date.now() + 30000,
     };
-    s.stopKeys();
-    s.setTalking(false);
+    resetVoice(s);
     note("Calling " + p.name + " · waiting for consent");
   }
 }
@@ -411,6 +413,7 @@ module.exports = {
   room,
   execute,
   incoming,
+  resetVoice,
   depart,
   hangup,
   quote,

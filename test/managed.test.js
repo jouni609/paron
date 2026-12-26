@@ -217,31 +217,7 @@ test("hosted rooms reject cleanly without leaking links, support grace reconnect
   extraOwnerLink.conn.destroy();
   await until(() => host.grace.has(extra.publicKey));
   // Re-attach using a fresh mock connection carrying the same authenticated key.
-  const { Duplex } = require("node:stream");
-  const crypto = require("node:crypto");
-  const hash = crypto.randomBytes(32);
-  let sA, sB;
-  sA = new Duplex({
-    read() {},
-    write(chunk, _enc, cb) {
-      sB.push(chunk);
-      cb();
-    },
-  });
-  sB = new Duplex({
-    read() {},
-    write(chunk, _enc, cb) {
-      sA.push(chunk);
-      cb();
-    },
-  });
-  sA.isInitiator = false;
-  sB.isInitiator = true;
-  sA.handshakeHash = sB.handshakeHash = hash;
-  sA.remotePublicKey = Buffer.from(extra.publicKey, "hex");
-  sB.remotePublicKey = Buffer.from(hostSession.room.publicKey, "hex");
-  hostSession.room._handleConnection(sA);
-  extra._handleConnection(sB);
+  reconnect(hostSession.room, extra);
   await until(
     () =>
       host.members.get(extra.publicKey)?.role === "admin" &&
@@ -258,32 +234,6 @@ test("hosted rooms reject cleanly without leaking links, support grace reconnect
   t.ok(intruder.managed.status.includes("expired"));
 });
 test("managed simultaneous open tie-breaker keeps the same link on both sides", async (t) => {
-  const { Duplex } = require("node:stream");
-  const crypto = require("node:crypto");
-  function pairStreams(keyA, keyB) {
-    const hash = crypto.randomBytes(32);
-    let a, b;
-    a = new Duplex({
-      read() {},
-      write(chunk, _enc, cb) {
-        b.push(chunk);
-        cb();
-      },
-    });
-    b = new Duplex({
-      read() {},
-      write(chunk, _enc, cb) {
-        a.push(chunk);
-        cb();
-      },
-    });
-    a.isInitiator = true;
-    b.isInitiator = false;
-    a.handshakeHash = b.handshakeHash = hash;
-    a.remotePublicKey = Buffer.from(keyB, "hex");
-    b.remotePublicKey = Buffer.from(keyA, "hex");
-    return [a, b];
-  }
   const hostRoom = new Room({ name: "Host", host: true });
   const guestRoom = new Room({ name: "Guest" });
   const Managed = require("../lib/managed");
@@ -316,3 +266,168 @@ test("managed simultaneous open tie-breaker keeps the same link on both sides", 
   t.absent(c1h.destroyed);
   t.absent(c1g.destroyed);
 });
+
+const { Duplex } = require("node:stream");
+const crypto = require("node:crypto");
+function pairStreams(keyA, keyB) {
+  const hash = crypto.randomBytes(32);
+  let a, b;
+  a = new Duplex({
+    read() {},
+    write(chunk, _enc, cb) {
+      b.push(chunk);
+      cb();
+    },
+  });
+  b = new Duplex({
+    read() {},
+    write(chunk, _enc, cb) {
+      a.push(chunk);
+      cb();
+    },
+  });
+  a.isInitiator = true;
+  b.isInitiator = false;
+  a.handshakeHash = b.handshakeHash = hash;
+  a.remotePublicKey = Buffer.from(keyB, "hex");
+  b.remotePublicKey = Buffer.from(keyA, "hex");
+  return [a, b];
+}
+function reconnect(host, guest) {
+  const [initiator, responder] = pairStreams(guest.publicKey, host.publicKey);
+  host._handleConnection(responder);
+  guest._handleConnection(initiator);
+}
+
+for (const interruption of ["disconnect", "kick", "ban"]) {
+  test(
+    "private call and partial file stay stopped after owner " + interruption,
+    async (t) => {
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const { EventEmitter } = require("node:events");
+      const { Session } = require("../tui/session");
+      const social = require("../tui/social");
+      const local = await net(3);
+      const dir = fs.mkdtempSync(
+        path.join(require("node:os").tmpdir(), "paron-call-"),
+      );
+      const backend = {
+        open: () =>
+          Object.assign(new EventEmitter(), {
+            start() {},
+            quit() {},
+            write() {
+              return true;
+            },
+          }),
+      };
+      const users = Array.from(
+        { length: 3 },
+        () => new Session(false, backend),
+      );
+      const [owner, a, b] = users;
+      t.teardown(async () => {
+        await Promise.all(users.map((s) => s.close()));
+        await local.destroy();
+        fs.rmSync(dir, { force: true, recursive: true });
+      });
+      owner.host = true;
+      await owner.start("Owner", "ignored", true, local.bootstrap);
+      const host = owner.room.managed;
+      await a.start("Alice", host.link, true, local.bootstrap);
+      await b.start("Bob", host.link, true, local.bootstrap);
+      const key = a.room.publicKey;
+      await until(() => users.every((s) => s.room.peers.size === 2));
+      for (const s of users) t.ok(s.openAudio(null));
+      await until(() =>
+        users.every((s) =>
+          [...s.room.peers.values()].every((p) => p.listening),
+        ),
+      );
+      let leaked = 0,
+        heard = 0;
+      owner.room.on("audio", () => leaked++);
+      b.room.on("audio", () => heard++);
+      social.execute({ session: a }, "call", "Bob");
+      await until(() => b.callRequest);
+      social.execute({ session: b }, "answer", "Alice");
+      await until(() => a.privateCall && b.privateCall);
+      for (const s of [a, b]) {
+        s.setTalking(true);
+        s.audio.ai.emit("data", Buffer.alloc(1920, 12));
+      }
+      await until(() => heard > 0);
+      const src = path.join(dir, "source.bin");
+      fs.writeFileSync(src, Buffer.alloc(32768, 5));
+      b.transfers.dir = dir;
+      let ack;
+      const send = b.room.action.bind(b.room);
+      b.room.action = (action, p) => {
+        if (action.kind === "ack") {
+          ack = action;
+          return 1;
+        }
+        return send(action, p);
+      };
+      a.transfers.offer(a.room.peers.get(b.room.publicKey), src);
+      await until(() => b.transfers.offers.size);
+      b.transfers.decide(b.transfers.offers.keys().next().value, true);
+      await until(() => ack);
+      t.ok(b.transfers.input.offset > 0 && b.transfers.input.offset < 32768);
+      const codecs = [a.audio.codec, b.audio.codec];
+      let stopped = 0;
+      for (const s of [a, b]) {
+        s.keys = {
+          ptt: true,
+          stop() {
+            stopped++;
+          },
+        };
+        s.audio.mixer.push("old", Buffer.alloc(1920), performance.now());
+      }
+      if (interruption === "disconnect") {
+        a.room.managed.links.get(owner.room.publicKey).conn.destroy();
+      } else host.command(interruption, key);
+      await until(() => !a.room.managed.local && !b.room.peers.has(key));
+      t.absent(a.canSend);
+      t.absent(a.send("paused"));
+      t.absent(a.transfers.out);
+      t.absent(b.transfers.input);
+      t.is(stopped, 2);
+      for (const [i, s] of [a, b].entries()) {
+        t.is(s.mic, "Muted");
+        t.absent(s.keys);
+        t.ok(s.room.isMuted);
+        t.ok(s.audio.codec !== codecs[i]);
+        t.is(s.audio.mixer.inputs.get("old").queue.length, 0);
+        s.setTalking(true);
+        t.is(s.mic, "Muted");
+      }
+      if (interruption === "ban") {
+        t.ok(host.bans.has(key));
+        host.command("unban", key);
+      }
+      await until(() => !a.room.managed.links.has(owner.room.publicKey));
+      reconnect(owner.room, a.room);
+      if (interruption !== "disconnect") {
+        await until(() => host.waiting.has(key));
+        host.command("approve", key);
+      }
+      await until(() => users.every((s) => s.room.peers.size === 2));
+      b.setTalking(true);
+      t.is(b.mic, "Muted");
+      t.is(a.mic, "Muted");
+      send(ack, b.room.peers.get(key));
+      t.ok(b.send("back"));
+      await until(() => a.history.some((m) => m.text === "back"));
+      t.absent(a.transfers.out);
+      t.absent(b.transfers.input);
+      t.alike(fs.readdirSync(dir), ["source.bin"]);
+      t.is(leaked, 0);
+      social.execute({ session: b }, "hangup", "");
+      t.absent(b.room.voiceTarget);
+      t.ok(b.room.isMuted);
+    },
+  );
+}
