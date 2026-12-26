@@ -110,6 +110,8 @@ async function measure(delay, drop, transfer) {
     samples = [],
     paths = [];
   let gaps = 0,
+    maxCaptureLate = 0,
+    maxPlaybackLate = 0,
     peak = 0,
     maxGap = 0,
     injected = 0;
@@ -134,6 +136,14 @@ async function measure(delay, drop, transfer) {
         send(packet);
       };
       const a = s.audio;
+      const tick = a.playbackTick.bind(a);
+      a.playbackTick = (deadline) => {
+        maxPlaybackLate = Math.max(
+          maxPlaybackLate,
+          performance.now() - deadline,
+        );
+        tick(deadline);
+      };
       const receive = a.receiveOpus.bind(a);
       const routes = new Map();
       for (const peer of s.room.peers.values()) {
@@ -206,6 +216,10 @@ async function measure(delay, drop, transfer) {
       cpu = process.cpuUsage();
     for (let i = 0; i < seconds * 50; i++) {
       await wait(Math.max(0, start + i * 20 - performance.now()));
+      maxCaptureLate = Math.max(
+        maxCaptureLate,
+        performance.now() - (start + i * 20),
+      );
       probe?.tick(i);
       for (const s of users) {
         const pcm = crypto.randomBytes(1920);
@@ -242,6 +256,8 @@ async function measure(delay, drop, transfer) {
         p95Ms: round(samples[Math.floor(samples.length * 0.95)]),
         gapsOver40ms: gaps,
         maxGapMs: round(maxGap),
+        maxCaptureLateMs: round(maxCaptureLate),
+        maxPlaybackLateMs: round(maxPlaybackLate),
         concealed: users.reduce((sum, s) => sum + s.audio.mixer.concealed, 0),
         trimmed: users.reduce((sum, s) => sum + s.audio.mixer.trimmed, 0),
         queueDrops,
