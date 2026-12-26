@@ -424,15 +424,30 @@ test("a voice that stops fades to silence and the next burst rises from it", (t)
 
 test("delay left by a stall is removed once without a click", (t) => {
   const mixer = new Mixer(1920);
+  const consumed = [],
+    sources = [];
+  let trims = 0;
+  mixer.onDequeue = (id, frame, trimmed) => {
+    if (trimmed) trims++;
+    consumed.push(frame.pcm);
+  };
   let sent = 0;
   const out = [];
-  for (let i = 0; i < 4; i++) mixer.push("a", tone(sent++), 0);
+  function push(now) {
+    const pcm = tone(sent++);
+    sources.push(pcm);
+    mixer.push("a", pcm, now);
+  }
+  for (let i = 0; i < 4; i++) push(0);
   for (let tick = 0; tick < 400; tick++) {
     out.push(mixer.read(tick * 20));
-    mixer.push("a", tone(sent++), tick * 20 + 1);
+    push(tick * 20 + 1);
   }
   t.ok(mixer.inputs.get("a").queue.length <= 2);
   t.is(mixer.trimmed, 2);
+  t.is(trims, 2);
+  t.is(consumed.length, out.length + trims);
+  t.ok(consumed.every((pcm, i) => pcm === sources[i]));
   t.is(mixer.dropped, 0);
   const pcm = Buffer.concat(out);
   let jump = 0;
