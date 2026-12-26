@@ -44,6 +44,11 @@ Resize to at least 38 by 13 for full controls.
 Type commands with their arguments in the slash menu or use Ctrl+K. Keep
 private messages in that menu. Ordinary chat is public even in a voice call.
 Use a unique single-word name or `#` followed by the full key from `/who`.
+If both Anna and Anna Maija are in the room, `/dm Anna Maija hi` is
+ambiguous. Use the full key for `/dm` or `/send` in that case.
+Pasting a private command into chat requires a second Enter to confirm.
+Esc returns it to the editor. An unknown slash command stays in the editor.
+Use `//` only when you want to send a literal leading slash to everyone.
 
 - In the lobby `/identity on` reuses a local key for future joins. This
   makes sessions linkable across rooms. `/identity off` resumes fresh keys
@@ -61,7 +66,9 @@ Use a unique single-word name or `#` followed by the full key from `/who`.
   Edit and delete affect your latest live public message on compatible
   connected clients. Others may retain copies. Typing appears while composing.
 - `/history on` stores up to 100 public messages per room locally in plaintext.
-  `/history off` stops saving and loading. Previously saved files remain in
+  `/history off` saves pending public messages and stops saving and loading.
+  Messages and edits made while history is off stay out of the archive
+  when you turn it on again. Previously saved files remain in
   `~/.paron/history`. DMs are excluded. Both history and identity default off.
 
 ## Hosted rooms

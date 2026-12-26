@@ -1,3 +1,4 @@
+const commands = require("./commands");
 const { Session, randomRoom } = require("./session");
 const { clean, names, filterText } = require("./screen");
 const rates = [24000, 48000, 96000];
@@ -470,30 +471,7 @@ class App {
       ...(this.session ? this.roomActions : this.lobbyActions),
       ...this.extraCommands,
     ];
-    const trimmed = this.query.trimStart();
-    const query = trimmed.toLowerCase().trimEnd();
-    const exact = items.find(
-      (item) => item[3] && trimmed.toLowerCase().startsWith(item[0] + " "),
-    );
-    if (exact) return [exact];
-    const direct = items.filter(([name]) => name.startsWith(query));
-    if (!query) return direct;
-    const terms = query.split(/\s+/);
-    const matches = direct.concat(
-      items.filter(([name, text]) => {
-        const label = name + " " + text.toLowerCase();
-        return (
-          !name.startsWith(query) && terms.every((term) => label.includes(term))
-        );
-      }),
-    );
-    if (matches.length || query.length < 2) return matches;
-    // Keep exact prefixes and descriptions ahead of abbreviated commands.
-    return items.filter(([name]) => {
-      let pos = 0;
-      for (const ch of name) if (ch === query[pos]) pos++;
-      return pos === query.length;
-    });
+    return commands.matches(items, this.query);
   }
   toggleTyping() {
     this.keepTyping = !this.keepTyping;
@@ -572,32 +550,18 @@ class App {
     } else if (k === "return" && selected) {
       if (matches[this.choice][3]) {
         const ext = matches[this.choice][3];
-        if (
-          [
-            "send",
-            "approve",
-            "ban",
-            "delete",
-            "kick",
-            "admin",
-            "demote",
-            "unban",
-            "accept",
-            "deny",
-            "decline",
-          ].includes(selected) &&
-          this.query.trim().toLowerCase().split(" ")[0] !== selected
-        ) {
+        const { name, arg } = commands.parse(this.query);
+        if (commands.needsConfirmation(selected, name)) {
           this.error = "Type /" + selected + " in full to confirm";
           return;
         }
-        const trimmed = this.query.trimStart();
-        const arg = trimmed.toLowerCase().startsWith(selected + " ")
-          ? trimmed.slice(selected.length + 1).trim()
-          : "";
         this.mode = this.back;
         try {
-          const result = await ext.execute(this, selected, arg);
+          const result = await ext.execute(
+            this,
+            selected,
+            name === selected ? arg : "",
+          );
           this.reviewDraft = null;
           return result;
         } catch (error) {
@@ -1154,7 +1118,7 @@ class App {
         const text = this.draft.trim();
         const literal = !s.demo && text.startsWith("//");
         if (!s.demo && !literal && text.startsWith("/")) {
-          const first = text.slice(1).split(/\s+/)[0].toLowerCase();
+          const first = commands.parse(text.slice(1)).name;
           if (!this.extraCommands.some(([name]) => name === first)) {
             this.error = "Unknown command · // for public text";
             return this.paint();

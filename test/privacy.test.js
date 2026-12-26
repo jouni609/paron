@@ -159,3 +159,18 @@ test("the public archive keeps 100 eligible rows independently of the visible ch
   t.is(rows.at(-1).text, "[deleted]");
   t.absent(rows.some((m) => m.name === "B"));
 });
+
+test("slash menu confirms full commands and preserves argument case", async (t) => {
+  const { app, sent, anna } = chat();
+  app.mode = "commands";
+  app.back = "room";
+  app.query = "sen";
+  app.choice = app.commands.findIndex(([name]) => name === "send");
+  await app.key("return");
+  t.ok(app.error.includes("/send"));
+  t.alike(sent, []);
+  app.query = "  SeNd\tAnna Mixed Case.txt ";
+  app.choice = 0;
+  await app.key("return");
+  t.alike(sent, [[anna.key, "Mixed Case.txt"]]);
+});
