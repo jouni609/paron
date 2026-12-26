@@ -40,6 +40,7 @@ class Profile {
       throw Error("Invalid contacts file");
     }
     this.pending = new Map();
+    this.archives = new WeakMap();
   }
   get seed() {
     if (!this.data.enabled) return;
@@ -81,10 +82,38 @@ class Profile {
         archived: true,
       }));
   }
-  queue(session) {
-    if (!this.data.history || !session.code || this.pending.has(session)) {
+  queue(session, message, edit = false) {
+    if (
+      !this.data.history ||
+      !session.code ||
+      !message.name ||
+      message.private
+    ) {
       return;
     }
+    // Keep snapshots separate from the on-screen history. Neither a later
+    // opt-in nor an edit made while history is off may backfill the archive.
+    let rows = this.archives.get(session);
+    if (!rows) {
+      if (edit) return;
+      try {
+        rows = this.restore(session.code);
+      } catch {
+        session.log("", "Local history unavailable");
+        return;
+      }
+      this.archives.set(session, rows);
+    }
+    if (edit) {
+      const row = rows.find((item) => item.source === message);
+      if (!row) return;
+      row.text = message.text;
+    } else {
+      const { name, text, time, mine } = message;
+      rows.push({ source: message, name, text, time, mine });
+      if (rows.length > 100) rows.shift();
+    }
+    if (this.pending.has(session)) return;
     const timer = setTimeout(() => this.flush(session), 500);
     timer.unref();
     this.pending.set(session, timer);
@@ -94,9 +123,8 @@ class Profile {
     clearTimeout(this.pending.get(session));
     this.pending.delete(session);
     if (!this.data.history) return;
-    const rows = session.history
-      .filter((m) => m.name && !m.private)
-      .slice(-100)
+    const rows = this.archives
+      .get(session)
       .map(({ name, text, time, mine }) => ({ name, text, time, mine }));
     try {
       write(this.archive(session.code), rows);
