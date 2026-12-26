@@ -235,7 +235,8 @@ test("after a long suspension stale audio expires and the timer starts fresh", (
   audio.schedule = (at) => deadlines.push(at);
   audio.ao = {
     write(pcm) {
-      played.push(pcm.readInt16LE());
+      // The mixer crossfades the first 5 ms after skipping a frame.
+      played.push(pcm.readInt16LE(480));
       return true;
     },
     quit() {},
