@@ -28,8 +28,14 @@ putosi täydestä jonosta ja 30 vanheni.
 [Ajastimen regressiotesti](../test/audio.test.js) lisää joka kahdenteentoista
 kutsuun 24 ms viivettä. Korjauksen jälkeen kaikki 240 kehystä toistuvat
 järjestyksessä. Ajastin säilyttää 20 ms:n tahdin ja antaa tapahtumasilmukan
-tehdä muuta työtä kirjoitusten välillä. Vähintään 120 ms:n myöhästyminen
-aloittaa uuden aikataulun. PortAudion toisto seuraa edelleen laitekelloa.
+tehdä muuta työtä kirjoitusten välillä. PortAudion toisto seuraa edelleen
+laitekelloa.
+
+Profiloinnissa näkyi myös tilanne, jossa ajastin oli 129 ms myöhässä,
+vaikka pisin mitattu kehysväli oli 106 ms. Usean kutsun viive oli kertynyt.
+Ajastin käynnistää kellon uudelleen vasta, kun sekä myöhästyminen että
+edellisestä kutsusta kulunut aika ovat vähintään 120 ms. Muulloin se
+kirii enintään yhden puskurin verran.
 
 Kuuden kehyksen puskurin ylittävä pysähdys voi edelleen katkaista äänen.
 Yhdessä viiveajossa ajastin myöhästyi 306 ms ja koe hylkäsi ajon 291
@@ -51,6 +57,14 @@ poistetut, viiveen lyhentämiseksi ohitetut ja mikserin toistamat kehykset.
 Viivekokeessa lisätään kuljetuksen jälkeen 35–47 ms viivettä ja poistetaan
 joka sadas kehys ennen purkua. Opuksen tuottamaa korvaavaa ääntä ei lasketa
 vastaanotetuksi puheeksi.
+
+Alun perin synteettinen äänilähde loi pitkänkin tauon jälkeen kaikki
+tauon aikaiset kehykset peräkkäin. Kahdessa yhdistelmäkokeessa syöte
+myöhästyi enimmillään 417 ja 1 007 ms. Jonoista putosi vastaavasti 324
+ja 564 kehystä. Taukojen syy jäi avoimeksi. Nyt syöte käyttää samaa
+rajattua ajastusta kuin toisto. Mittausaika voi pidentyä, ja
+`captureScheduleShiftMs` kertoo siirtymän. Kehysmäärä pysyy samana.
+Yksikin ylivuoto tai vanhentuminen hylkää edelleen ajon.
 
 Uuden mikserin ensimmäisessä perusajossa oli 27 ylivuotoa. Seuraava
 perusajo toisti kaikki 72 000 kehystä ilman ylivuotoja. Ensimmäisestä
