@@ -85,8 +85,9 @@ function transferProbe([sender, receiver], enabled) {
           !fs
             .readFileSync(file)
             .equals(fs.readFileSync(path.join(dir, download)))
-        )
+        ) {
           throw Error("File did not match");
+        }
       }
       return {
         transferMiB: enabled ? 4 : 0,
