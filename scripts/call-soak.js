@@ -6,6 +6,7 @@ const { performance } = require("node:perf_hooks");
 const crypto = require("node:crypto");
 const net = require("hyperdht/testnet");
 const { Session, randomRoom } = require("../tui/session");
+const Audio = require("../lib/audio");
 const seconds = Number(process.argv[2] || 60);
 if (!Number.isInteger(seconds) || seconds < 10 || seconds > 3600) {
   throw Error("Choose 10–3600 seconds per case");
@@ -215,12 +216,16 @@ async function measure(delay, drop, transfer) {
     }
     const start = performance.now(),
       cpu = process.cpuUsage();
+    let deadline = start,
+      previous = start;
     for (let i = 0; i < seconds * 50; i++) {
-      await wait(Math.max(0, start + i * 20 - performance.now()));
-      maxCaptureLate = Math.max(
-        maxCaptureLate,
-        performance.now() - (start + i * 20),
-      );
+      await wait(Math.max(0, deadline - performance.now()));
+      const now = performance.now();
+      maxCaptureLate = Math.max(maxCaptureLate, now - deadline);
+      // After a process suspension, don't invent a burst of microphone data
+      // for the entire pause. Still send and verify every planned frame.
+      deadline = Audio.nextDeadline(deadline, now, previous);
+      previous = now;
       probe?.tick(i);
       for (const s of users) {
         const pcm = crypto.randomBytes(1920);
@@ -258,6 +263,7 @@ async function measure(delay, drop, transfer) {
         gapsOver40ms: gaps,
         maxGapMs: round(maxGap),
         maxCaptureLateMs: round(maxCaptureLate),
+        captureScheduleShiftMs: round(deadline - start - seconds * 1000),
         maxPlaybackLateMs: round(maxPlaybackLate),
         concealed: users.reduce((sum, s) => sum + s.audio.mixer.concealed, 0),
         trimmed: users.reduce((sum, s) => sum + s.audio.mixer.trimmed, 0),

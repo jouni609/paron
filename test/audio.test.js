@@ -227,6 +227,16 @@ test("repeated late timer callbacks preserve cadence and all queued speech", (t)
   audio.stop();
 });
 
+test("cumulative timer lateness is not a suspension of capture or playout", (t) => {
+  // The second tick is 129 ms late, but only 64 ms since the last write.
+  const first = Audio.nextDeadline(20, 105, 0);
+  t.is(first, 40);
+  t.is(Audio.nextDeadline(first, 169, 105), 69);
+  t.is(Audio.nextDeadline(69, 170, 169), 89);
+  // An actual process suspension cannot be replayed as a capture burst.
+  t.is(Audio.nextDeadline(89, 1170, 170), 1190);
+});
+
 test("after a long suspension stale audio expires and the timer starts fresh", (t) => {
   const audio = new Audio({ clock: { now: () => 1000 } });
   const deadlines = [],
