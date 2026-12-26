@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Require an explicit peer key for ambiguous DM and file recipients. Keep unknown slash commands in the editor. Use `//` to send a literal leading slash.
+- Save public history only for the periods when it is enabled. Keep private messages out of the archive.
+- Protect unrelated files and active Windows builds during cache cleanup. Separate development packages from releases and verify versioned documentation before packaging a release.
+- Report the CLI's actual audio and messaging capabilities so text-only users can chat without receiving audio or unsupported offers.
+- Keep microphones muted and cancel unfinished transfers when private callers lose room membership. Rejoining requires a new call and transfer.
+- Keep timer-driven audio on its original 20 ms clock through short stalls. Expire stale speech before enqueue and report overflows separately from expiry and delay trims.
+- Number audio independently for each listener so private voice, channel changes and listening pauses do not appear as missing frames.
 - Conceal lost and late voice frames with Opus and fade out interrupted speech. Voices no longer cut to silence in the middle of a word.
 - Return delay that builds up after network stalls by removing single frames, in quiet spots when possible, and blend across every removed frame.
 - Limit overlapping voices with a shared gain instead of flattening peaks. Ramp level changes in stereo. Rebuild the native DSP module for the same mono result.
