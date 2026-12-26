@@ -29,7 +29,7 @@ async function measure(delay, drop) {
   const capture = new Map();
   const times = new Map(),
     samples = [],
-    last = new Map();
+    paths = [];
   let gaps = 0,
     peak = 0,
     maxGap = 0,
@@ -56,14 +56,30 @@ async function measure(delay, drop) {
       };
       const a = s.audio;
       const receive = a.receiveOpus.bind(a);
-      let counter = 0;
+      const routes = new Map();
+      for (const peer of s.room.peers.values()) {
+        const route = {
+          from: peer.name,
+          to: s.name,
+          received: 0,
+          injected: 0,
+          mixed: 0,
+          trimmed: 0,
+          gapsOver40ms: 0,
+          maxGapMs: 0,
+        };
+        routes.set(peer.peerId, route);
+        paths.push(route);
+      }
       const stamps = new WeakMap();
       const lost = new Map();
       a.receiveOpus = (id, data, target, missing = 0) => {
-        const n = Math.floor(counter++ / 3);
+        const route = routes.get(id);
+        const n = route.received++;
         if (drop && n % drop === 0) {
           injected++;
-          lost.set(id, (lost.get(id) || 0) + 1);
+          route.injected++;
+          lost.set(id, (lost.get(id) || 0) + missing + 1);
           return;
         }
         missing += lost.get(id) || 0;
@@ -78,15 +94,26 @@ async function measure(delay, drop) {
         if (delay) setTimeout(deliver, delay + ((n * 7) % 13));
         else deliver();
       };
-      a.mixer.onMixedFrame = (id, pcm) => {
-        const key = s.name + id,
-          now = performance.now();
-        const previous = last.get(key);
-        if (previous && now - previous > 40) {
-          gaps++;
-          maxGap = Math.max(maxGap, now - previous);
+      // Observe original PCM even when playout crossfades a replacement.
+      a.mixer.onDequeue = (id, { pcm, filler }, trimmed) => {
+        if (filler) return;
+        if (trimmed) {
+          routes.get(id).trimmed++;
+          return;
         }
-        last.set(key, now);
+        const route = routes.get(id);
+        const now = performance.now();
+        const gap = now - route.last;
+        if (route.last !== undefined) {
+          if (gap > 40) {
+            gaps++;
+            route.gapsOver40ms++;
+          }
+          route.maxGapMs = Math.max(route.maxGapMs, gap);
+          maxGap = Math.max(maxGap, gap);
+        }
+        route.last = now;
+        route.mixed++;
         const stamp = stamps.get(pcm);
         if (stamp !== undefined) samples.push(now - stamp);
       };
@@ -108,8 +135,16 @@ async function measure(delay, drop) {
       (used.user + used.system) / (10 * (performance.now() - start));
     await wait(500);
     samples.sort((a, b) => a - b);
-    if (last.size !== 12 || !samples.length) throw Error("Missing audio path");
-    const round = (n) => +n.toFixed(2);
+    const round = (n) => (Number.isFinite(n) ? +n.toFixed(2) : null);
+    const expected = seconds * 50;
+    const failed = paths.filter(
+      (p) =>
+        p.received !== expected ||
+        p.mixed + p.trimmed !== expected - p.injected,
+    );
+    const mixers = users.map((s) => s.audio.mixer);
+    const queueDrops = mixers.reduce((sum, m) => sum + m.dropped, 0);
+    const expired = mixers.reduce((sum, m) => sum + m.expired, 0);
     console.log(
       JSON.stringify({
         seconds,
@@ -117,26 +152,46 @@ async function measure(delay, drop) {
         drop,
         injected,
         samples: samples.length,
-        paths: last.size,
+        paths: paths.length,
         medianMs: round(samples[Math.floor(samples.length / 2)]),
         p95Ms: round(samples[Math.floor(samples.length * 0.95)]),
         gapsOver40ms: gaps,
         maxGapMs: round(maxGap),
-        queueDrops: users.reduce((sum, s) => sum + s.audio.mixer.dropped, 0),
         concealed: users.reduce((sum, s) => sum + s.audio.mixer.concealed, 0),
         trimmed: users.reduce((sum, s) => sum + s.audio.mixer.trimmed, 0),
+        queueDrops,
+        expired,
+        overflows: queueDrops - expired,
+        peakQueueFrames: Math.max(...mixers.map((m) => m.highWater)),
         cpuPercent: round(cpuPercent),
         peakMiB: round(peak / 1048576),
       }),
     );
+    if (failed.length || process.argv.includes("--details")) {
+      console.table(
+        paths.map(({ last, ...p }) => ({ ...p, maxGapMs: round(p.maxGapMs) })),
+      );
+    }
+    if (
+      paths.length !== 12 ||
+      failed.length ||
+      queueDrops ||
+      samples.length !== paths.reduce((sum, p) => sum + p.mixed, 0)
+    ) {
+      throw Error("Unexpected audio loss or missing measurements");
+    }
   } finally {
     await Promise.all(users.map((s) => s.close()));
     await local.destroy();
   }
 }
 (async () => {
-  await measure(0, 0);
-  await measure(35, 100);
+  const cases = [
+    [0, 0],
+    [35, 100],
+  ];
+  if (process.argv.includes("--reverse")) cases.reverse();
+  for (const [delay, drop] of cases) await measure(delay, drop);
 })().catch((err) => {
   console.error(err);
   process.exitCode = 1;

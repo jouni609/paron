@@ -187,6 +187,71 @@ test("short output stalls preserve the next frame and teardown stops playback", 
   a.stop();
   t.is(sink.listenerCount("drain"), 0);
 });
+test("repeated late timer callbacks preserve cadence and all queued speech", (t) => {
+  let now = 0,
+    deadline;
+  const audio = new Audio({ clock: { now: () => now } });
+  audio.running = true;
+  const played = [];
+  audio.ao = {
+    write(pcm) {
+      played.push(pcm.readInt16LE());
+      return true;
+    },
+    quit() {},
+  };
+  // Simulate one timer turn at a time, including the 1 ms scheduling floor.
+  audio.schedule = (at) => {
+    deadline = at;
+    audio.timer = {};
+  };
+  const expected = Array.from({ length: 240 }, (_, i) => i + 1);
+  let sent = 0,
+    ticks = 0;
+  while (sent < expected.length || audio.timer) {
+    const arrival = sent < expected.length ? sent * 20 : Infinity;
+    const late = ticks % 12 === 5 ? 24 : 0;
+    const wake = audio.timer ? Math.max(now + 1, deadline + late) : Infinity;
+    now = Math.min(arrival, wake);
+    if (arrival <= wake) {
+      audio.receivePCM("A", frame(expected[sent++]), 20);
+    } else {
+      if (++ticks > 300) throw Error("Playback did not idle");
+      audio.playbackTick(deadline);
+    }
+  }
+  t.is(audio.mixer.dropped, 0);
+  t.alike(played, expected);
+  t.ok(audio.mixer.highWater <= 3);
+  t.ok(now <= expected.length * 20 + 40);
+  audio.stop();
+});
+
+test("after a long suspension stale audio expires and the timer starts fresh", (t) => {
+  const audio = new Audio({ clock: { now: () => 1000 } });
+  const deadlines = [],
+    played = [];
+  audio.running = true;
+  audio.schedule = (at) => deadlines.push(at);
+  audio.ao = {
+    write(pcm) {
+      played.push(pcm.readInt16LE());
+      return true;
+    },
+    quit() {},
+  };
+  audio.mixer.push("a", frame(1), 0);
+  audio.mixer.push("a", frame(2), 990);
+  audio.playbackTick(20);
+  t.alike(played, [2]);
+  t.alike(deadlines, [1020]);
+  t.is(audio.mixer.expired, 1);
+  t.is(audio.mixer.dropped, 1);
+  audio.stop();
+  audio.playbackTick(1020);
+  t.alike(deadlines, [1020]);
+});
+
 test("real playout timer coalesces two simultaneous Opus streams and idles", async (t) => {
   const a = new Audio();
   a.running = true;
@@ -237,6 +302,7 @@ test("audio diagnostics separate overflow, expiry, blocked output and invalid in
   audio.receiveOpus("a", Buffer.alloc(0));
   audio.playFrame(20);
   audio.playFrame(200);
+  t.is(audio.mixer.expired, 7);
   t.alike(audio.getStats(), {
     backend: "offline",
     dsp: "JS",
