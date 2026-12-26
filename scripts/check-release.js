@@ -14,15 +14,19 @@ function checkRelease(
     errors.push("package-lock.json");
   }
   const lines = (file) => read(file).split(/\r?\n/);
-  if (lines("docs/notes.md")[0] !== "# Paron v" + version)
+  if (lines("docs/notes.md")[0] !== "# Paron v" + version) {
     errors.push("docs/notes.md");
-  if (lines("docs/portable.txt")[0] !== "Paron " + version + " | Windows x64")
+  }
+  if (lines("docs/portable.txt")[0] !== "Paron " + version + " | Windows x64") {
     errors.push("docs/portable.txt");
+  }
   const latest = lines("CHANGELOG.md").find((line) => /^## \d/.test(line));
-  if (latest !== "## " + version + " · Windows preview")
+  if (latest !== "## " + version + " · Windows preview") {
     errors.push("CHANGELOG.md");
-  if (errors.length)
+  }
+  if (errors.length) {
     throw Error("Expected Paron " + version + " in " + errors.join(", "));
+  }
 }
 
 if (require.main === module) checkRelease(process.argv[2]);
