@@ -66,6 +66,14 @@ frames per direction before decoding. The test checks the remaining
 frame counts per direction and fails on unexpected losses. It reports
 queue overflow, expiry and intervals above 40 ms separately. It uses
 synthetic audio and timer-driven playback, excluding physical devices.
+Intentional delay trims are counted separately from dropped frames.
+
+Use `--transfer` to compare two local calls without injected loss. Both
+render a 100 × 30 terminal view every 100 ms. One also sends a generated
+4 MiB file through the normal offer, consent and acknowledgement flow.
+The script verifies the saved bytes in a temporary directory. The maximum
+render response measures timer lateness plus view generation. It excludes
+terminal output and physical keyboard latency.
 
 For timed peers
 the start target is 20, 40 or 60 ms per talk burst. It changes after the

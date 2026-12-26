@@ -1,5 +1,5 @@
 "use strict";
-// Four live sessions in a private test DHT. No microphone, files or public swarm.
+// Four live sessions in a private test DHT. No microphone or public swarm.
 const { EventEmitter } = require("node:events");
 const { setTimeout: wait } = require("node:timers/promises");
 const { performance } = require("node:perf_hooks");
@@ -22,7 +22,86 @@ const backend = {
       },
     }),
 };
-async function measure(delay, drop) {
+// Compare the same render workload with and without a single accepted file.
+function transferProbe([sender, receiver], enabled) {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const App = require("../tui/app");
+  const { render } = require("../tui/view");
+  const noop = () => {};
+  const app = new App({}, noop, noop, noop);
+  app.session = receiver;
+  app.mode = "room";
+  const dir = fs.mkdtempSync(
+    path.join(require("node:os").tmpdir(), "paron-soak-"),
+  );
+  const file = path.join(dir, "source.bin");
+  const peer = [...sender.room.peers.values()].find(
+    (p) => p.peerId === receiver.room.peerId,
+  );
+  receiver.transfers.dir = dir;
+  let start,
+    finish,
+    accepted = false,
+    next,
+    maxResponse = 0,
+    timer;
+  function paint() {
+    render(app, 100, 30);
+    maxResponse = Math.max(maxResponse, performance.now() - next);
+    next = performance.now() + 100;
+    timer = setTimeout(paint, 100);
+  }
+  return {
+    prepare() {
+      if (enabled) fs.writeFileSync(file, crypto.randomBytes(4 * 1024 * 1024));
+      render(app, 100, 30);
+      next = performance.now() + 100;
+      timer = setTimeout(paint, 100);
+    },
+    tick(i) {
+      if (!enabled || finish) return;
+      if (i === 100) {
+        start = performance.now();
+        sender.transfers.offer(peer, file);
+      }
+      if (!accepted && receiver.transfers.offers.size) {
+        receiver.transfers.decide(
+          receiver.transfers.offers.keys().next().value,
+          true,
+        );
+        accepted = true;
+      }
+      if (accepted && !sender.transfers.out) finish = performance.now();
+    },
+    result() {
+      if (enabled) {
+        if (!finish) throw Error("File transfer did not complete");
+        const download = fs
+          .readdirSync(dir)
+          .find((n) => n.endsWith(".download"));
+        if (
+          !download ||
+          !fs
+            .readFileSync(file)
+            .equals(fs.readFileSync(path.join(dir, download)))
+        )
+          throw Error("File did not match");
+      }
+      return {
+        transferMiB: enabled ? 4 : 0,
+        transferMs: enabled ? Math.round(finish - start) : null,
+        maxRenderResponseMs: +maxResponse.toFixed(2),
+      };
+    },
+    close() {
+      clearTimeout(timer);
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+async function measure(delay, drop, transfer) {
+  let probe;
   const local = await net(3);
   const code = randomRoom();
   const users = Array.from("ABCD", () => new Session(false, backend));
@@ -119,10 +198,15 @@ async function measure(delay, drop) {
       };
     }
     await wait(300);
+    if (transfer !== undefined) {
+      probe = transferProbe(users, transfer);
+      probe.prepare();
+    }
     const start = performance.now(),
       cpu = process.cpuUsage();
     for (let i = 0; i < seconds * 50; i++) {
       await wait(Math.max(0, start + i * 20 - performance.now()));
+      probe?.tick(i);
       for (const s of users) {
         const pcm = crypto.randomBytes(1920);
         capture.set(s, performance.now());
@@ -148,6 +232,7 @@ async function measure(delay, drop) {
     console.log(
       JSON.stringify({
         seconds,
+        ...probe?.result(),
         delay,
         drop,
         injected,
@@ -181,17 +266,23 @@ async function measure(delay, drop) {
       throw Error("Unexpected audio loss or missing measurements");
     }
   } finally {
+    probe?.close();
     await Promise.all(users.map((s) => s.close()));
     await local.destroy();
   }
 }
 (async () => {
-  const cases = [
-    [0, 0],
-    [35, 100],
-  ];
+  const cases = process.argv.includes("--transfer")
+    ? [
+        [0, 0, false],
+        [0, 0, true],
+      ]
+    : [
+        [0, 0],
+        [35, 100],
+      ];
   if (process.argv.includes("--reverse")) cases.reverse();
-  for (const [delay, drop] of cases) await measure(delay, drop);
+  for (const args of cases) await measure(...args);
 })().catch((err) => {
   console.error(err);
   process.exitCode = 1;
