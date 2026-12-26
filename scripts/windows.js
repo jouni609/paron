@@ -5,7 +5,7 @@ const { execFileSync: run } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { version } = require("../package.json");
 const { packages } = require("../package-lock.json");
-const { smoke } = require("./smoke");
+const { smoke, checkCache } = require("./smoke");
 if (process.platform !== "win32" || process.arch !== "x64") {
   throw Error("Windows x64 required");
 }
@@ -198,13 +198,7 @@ if (process.argv.includes("--release")) {
   try {
     fs.copyFileSync(obj + "/single.exe", path.join(single, "paron.exe"));
     const cache = path.join(single, "Local AppData");
-    smoke(single, cache);
-    const marker = path.join(cache, "Paron", "versions", build, ".ready");
-    const created = fs.statSync(marker).mtimeMs;
-    smoke(single, cache);
-    if (created !== fs.statSync(marker).mtimeMs) {
-      throw Error("Second launch replaced the cache");
-    }
+    checkCache(single, cache, build);
   } finally {
     fs.rmSync(single, { recursive: true, force: true });
   }
