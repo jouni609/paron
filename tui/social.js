@@ -35,8 +35,10 @@ function contacts(app) {
   return app.profile;
 }
 function target(s, who) {
-  const match = Array.from(s.room.peers.values()).filter(
-    (p) => p.name.toLowerCase() === who.toLowerCase() || "#" + p.key === who,
+  const match = Array.from(s.room.peers.values()).filter((p) =>
+    who.startsWith("#")
+      ? "#" + p.key === who
+      : p.name.toLowerCase() === who.toLowerCase(),
   );
   if (match.length !== 1) {
     throw Error("Use a unique name or #fingerprint from /who");
@@ -44,6 +46,23 @@ function target(s, who) {
   const peer = match[0];
   if (!peer.social || !peer.key) throw Error("Peer needs a newer Paron");
   return peer;
+}
+// DM and file commands put free text after a single-word recipient.
+// "Anna Maija hello" could address Anna or Anna Maija. Never guess.
+function recipient(s, arg) {
+  const [who] = arg.split(/\s+/);
+  const peer = target(s, who);
+  if (!who.startsWith("#")) {
+    const normalize = (text) =>
+      clean(text).trim().replace(/\s+/g, " ").toLowerCase();
+    const input = normalize(arg) + " ";
+    for (const other of s.room.peers.values()) {
+      if (other !== peer && input.startsWith(normalize(other.name) + " ")) {
+        throw Error("Ambiguous recipient · use #fingerprint from /who");
+      }
+    }
+  }
+  return [peer, arg.slice(who.length).trim()];
 }
 function tell(s, peer, action) {
   if (!peer || !s.room.action(action, peer)) {
@@ -134,7 +153,7 @@ function applyMessage(s, m, p, a) {
   } else return;
   m.cacheKey = null;
   m.lines = m.body = null;
-  s.profile?.queue(s);
+  if (a.kind !== "reaction") s.profile?.queue(s, m, true);
   s.changed();
 }
 function incoming(s, p, a) {
@@ -239,7 +258,6 @@ function message(s, cmd, arg, m) {
 }
 function execute(app, cmd, arg) {
   const s = app.session;
-  const [who] = arg.split(/\s+/);
   const note = (t) => {
     if (s) s.log("", t);
     else app.error = t;
@@ -253,7 +271,9 @@ function execute(app, cmd, arg) {
   if (cmd === "history") {
     const profile = contacts(app);
     const previous = profile.data.history;
-    profile.data.history = toggle(arg);
+    const enabled = toggle(arg);
+    if (s && previous && !enabled) profile.flush(s);
+    profile.data.history = enabled;
     try {
       profile.save();
     } catch (error) {
@@ -338,13 +358,13 @@ function execute(app, cmd, arg) {
     return message(s, cmd, arg, msg);
   }
   if (cmd === "hangup") return hangup(s);
-  const p = target(s, cmd === "dm" ? who : arg);
   if (cmd === "dm") {
-    const body = arg.slice(who.length).trim();
+    const [p, body] = recipient(s, arg);
     if (!body || body.length > 1024) throw Error("Usage: /dm name message");
     tell(s, p, { kind: "dm", text: body });
     return direct(s, p, body, true);
   }
+  const p = target(s, arg);
   if (!s.audio?.running) throw Error("Voice unavailable");
   if (p.listening === false) throw Error("Peer is in text-only mode");
   if (s.room.managed && !s.room.managed.sameChannel(p)) {
@@ -396,5 +416,6 @@ module.exports = {
   quote,
   message,
   target,
+  recipient,
   tell,
 };

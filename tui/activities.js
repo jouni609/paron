@@ -1,6 +1,6 @@
 "use strict";
 const crypto = require("node:crypto");
-const { target } = require("./social");
+const { recipient } = require("./social");
 const { clean } = require("./screen");
 const room = {
   send: "name absolute-file-path",
@@ -82,9 +82,9 @@ function tick(s, now) {
 function execute(app, op, arg) {
   const s = app.session;
   if (op === "send") {
-    const match = /^(\S+)\s+(.+)$/.exec(arg);
-    if (!match) throw Error("Use /send name absolute-path");
-    return s.transfers.offer(target(s, match[1]), match[2]);
+    if (!/^\S+\s+.+$/.test(arg)) throw Error("Use /send name absolute-path");
+    const [peer, file] = recipient(s, arg);
+    return s.transfers.offer(peer, file);
   }
   if (op === "accept" || op === "decline") {
     return s.transfers.decide(arg, op === "accept");

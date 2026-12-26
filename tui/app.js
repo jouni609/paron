@@ -1,3 +1,4 @@
+const commands = require("./commands");
 const { Session, randomRoom } = require("./session");
 const { clean, names, filterText } = require("./screen");
 const rates = [24000, 48000, 96000];
@@ -174,6 +175,7 @@ class App {
     attempt(0);
   }
   resetComposer() {
+    this.reviewDraft = null;
     this.stashed = null;
     this.selectedMessage = this.visibleMessage = null;
     this.linkPreview = null;
@@ -469,30 +471,7 @@ class App {
       ...(this.session ? this.roomActions : this.lobbyActions),
       ...this.extraCommands,
     ];
-    const trimmed = this.query.trimStart();
-    const query = trimmed.toLowerCase().trimEnd();
-    const exact = items.find(
-      (item) => item[3] && trimmed.toLowerCase().startsWith(item[0] + " "),
-    );
-    if (exact) return [exact];
-    const direct = items.filter(([name]) => name.startsWith(query));
-    if (!query) return direct;
-    const terms = query.split(/\s+/);
-    const matches = direct.concat(
-      items.filter(([name, text]) => {
-        const label = name + " " + text.toLowerCase();
-        return (
-          !name.startsWith(query) && terms.every((term) => label.includes(term))
-        );
-      }),
-    );
-    if (matches.length || query.length < 2) return matches;
-    // Keep exact prefixes and descriptions ahead of abbreviated commands.
-    return items.filter(([name]) => {
-      let pos = 0;
-      for (const ch of name) if (ch === query[pos]) pos++;
-      return pos === query.length;
-    });
+    return commands.matches(items, this.query);
   }
   toggleTyping() {
     this.keepTyping = !this.keepTyping;
@@ -555,41 +534,36 @@ class App {
         "/",
         this.session ? 512 : 128,
       );
+      // Keep the escape visible in live drafts, including stash and recall.
+      if (this.session && !this.session.demo) this.edit("draft", "/", 512);
     } else if (
       k === "escape" ||
       k === "palette" ||
       (k === "backspace" && !this.query)
     ) {
       this.mode = this.back;
+      if (this.reviewDraft) {
+        this.setDraft(this.reviewDraft);
+        this.reviewDraft = null;
+        this.mode = "chat";
+      }
     } else if (k === "return" && selected) {
       if (matches[this.choice][3]) {
         const ext = matches[this.choice][3];
-        if (
-          [
-            "send",
-            "approve",
-            "ban",
-            "delete",
-            "kick",
-            "admin",
-            "demote",
-            "unban",
-            "accept",
-            "deny",
-            "decline",
-          ].includes(selected) &&
-          this.query.trim().toLowerCase().split(" ")[0] !== selected
-        ) {
+        const { name, arg } = commands.parse(this.query);
+        if (commands.needsConfirmation(selected, name)) {
           this.error = "Type /" + selected + " in full to confirm";
           return;
         }
-        const trimmed = this.query.trimStart();
-        const arg = trimmed.toLowerCase().startsWith(selected + " ")
-          ? trimmed.slice(selected.length + 1).trim()
-          : "";
         this.mode = this.back;
         try {
-          return await ext.execute(this, selected, arg);
+          const result = await ext.execute(
+            this,
+            selected,
+            name === selected ? arg : "",
+          );
+          this.reviewDraft = null;
+          return result;
         } catch (error) {
           this.error = clean(error.message);
           this.mode = "commands";
@@ -978,6 +952,7 @@ class App {
       this.lobbyIndex = -1;
       this.back = this.mode;
       this.mode = "commands";
+      this.reviewDraft = null;
       this.query = "";
       this.choice = 0;
     } else if (this.mode === "speakers") {
@@ -1141,19 +1116,23 @@ class App {
       else if (k === "escape") this.mode = "room";
       else if (k === "return") {
         const text = this.draft.trim();
-        if (!s.demo && text.startsWith("/")) {
-          const first = text.slice(1).split(/\s+/)[0].toLowerCase();
-          if (this.extraCommands.some(([name]) => name === first)) {
-            this.mode = "commands";
-            this.back = "room";
-            this.query = text.slice(1);
-            this.choice = 0;
-            this.setDraft("");
-            this.error = "Review command · Enter to confirm";
+        const literal = !s.demo && text.startsWith("//");
+        if (!s.demo && !literal && text.startsWith("/")) {
+          const first = commands.parse(text.slice(1)).name;
+          if (!this.extraCommands.some(([name]) => name === first)) {
+            this.error = "Unknown command · // for public text";
             return this.paint();
           }
+          this.mode = "commands";
+          this.back = "room";
+          this.query = text.slice(1);
+          this.choice = 0;
+          this.reviewDraft = this.draft;
+          this.setDraft("");
+          this.error = "Review command · Enter to confirm";
+          return this.paint();
         }
-        if (text && !s.send(text)) {
+        if (text && !s.send(literal ? text.slice(1) : text)) {
           return this.paint();
         }
         if (text && this.sent[0] !== text) {

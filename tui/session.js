@@ -94,15 +94,16 @@ class Session extends EventEmitter {
   }
   log(name, text, mine = false, details = {}) {
     const time = new Date().toTimeString().slice(0, 5);
-    this.history.push({
+    const message = {
       ...details,
       mine,
       name: String(name || "").slice(0, 64),
       text: String(text ?? "").slice(0, 2048),
       time,
-    });
+    };
+    this.history.push(message);
     if (this.history.length > 160) this.history.shift();
-    if (name && !details.private) this.profile?.queue(this);
+    this.profile?.queue(this, message);
     this.changed();
   }
   clearSpeak(id) {
