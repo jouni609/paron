@@ -3,11 +3,10 @@
 #include <cstdio>
 #include <string>
 #ifdef PARON_SINGLE
-#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
-#include <vector>
 namespace fs = std::filesystem;
 
 static bool ready(const fs::path& dir) {
@@ -16,26 +15,38 @@ static bool ready(const fs::path& dir) {
            fs::is_regular_file(dir / L".ready");
 }
 
-// Best-effort cleanup of superseded versions and abandoned staging folders.
+static std::string signature(const fs::path& dir) {
+    return "Paron cache v1 " + dir.filename().string();
+}
+
+static bool plain(const fs::path& path) {
+    const auto attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+// Only new launchers mark their own builds and hold .ready open without
+// FILE_SHARE_DELETE. Never infer ownership from a name or age alone.
 static void prune(const fs::path& base, const fs::path& keep) {
     std::error_code ec;
-    const auto now = fs::file_time_type::clock::now();
-    const auto keepName = keep.filename().wstring();
-    std::vector<fs::path> stale;
-    for (const auto& entry : fs::directory_iterator(base, ec)) {
-        const auto path = entry.path();
+    for (fs::directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto path = it->path();
         const auto name = path.filename().wstring();
-        if (name == keepName) continue;
-        if (name.rfind(L"setup-", 0) == 0) {
-            std::error_code timeEc;
-            const auto modified = fs::last_write_time(path, timeEc);
-            if (timeEc || now - modified < std::chrono::hours(1)) continue;
+        if (path == keep || name.size() != 20 ||
+            name.find_first_not_of(L"0123456789abcdef") != std::wstring::npos) continue;
+        const auto marker = path / L".ready";
+        if (!plain(path) || !plain(marker) || !ready(path)) continue;
+        const auto expected = signature(path);
+        std::string contents(expected.size(), '\0');
+        std::ifstream file(marker, std::ios::binary);
+        if (!file.read(contents.data(), contents.size()) || contents != expected ||
+            file.peek() != EOF) continue;
+        file.close();
+        // An active launch prevents this deletion. Once removed, the build
+        // cannot be reused by another launcher while it is being cleaned up.
+        if (DeleteFileW(marker.c_str())) {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
         }
-        stale.push_back(path);
-    }
-    for (const auto& path : stale) {
-        std::error_code rmEc;
-        fs::remove_all(path, rmEc);
     }
 }
 
@@ -78,17 +89,14 @@ static fs::path unpack() {
         CloseHandle(pi.hProcess);
         if (code) throw std::runtime_error("Extraction failed. Download Paron again.");
         const auto app = temp / L"paron";
-        std::ofstream(app / L".ready").close();
+        std::ofstream marker(app / L".ready", std::ios::binary);
+        marker << signature(dest);
+        marker.close();
+        if (!marker) throw std::runtime_error("Cannot mark extracted package");
         if (!ready(app)) throw std::runtime_error("Incomplete package");
         std::error_code ec;
         fs::rename(app, dest, ec);
-        if (ec && !ready(dest)) {
-            std::error_code rmEc;
-            fs::remove_all(dest, rmEc);
-            ec.clear();
-            fs::rename(app, dest, ec);
-        }
-        if (ec && !ready(dest)) throw std::runtime_error("Cannot finalize Paron. Clear the Paron versions cache.");
+        if (ec && !ready(dest)) throw std::runtime_error("Cannot finalize Paron. Check the existing build folder in the Paron versions cache.");
     } catch (...) {
         std::error_code ec;
         fs::remove_all(temp, ec);
@@ -96,7 +104,6 @@ static fs::path unpack() {
     }
     std::error_code ec;
     fs::remove_all(temp, ec);
-    prune(base, dest);
     return dest;
 }
 #endif
@@ -108,8 +115,19 @@ static BOOL WINAPI control(DWORD event) {
 int wmain() {
 #ifdef PARON_SINGLE
     std::wstring root;
+    std::unique_ptr<void, decltype(&CloseHandle)> inUse(nullptr, CloseHandle);
     try {
-        root = unpack().wstring() + L"\\";
+        const auto dir = unpack();
+        const auto handle = CreateFileW((dir / L".ready").c_str(), GENERIC_READ,
+                                        FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot lock Paron cache. Retry the launch.");
+        inUse.reset(handle);
+        root = dir.wstring() + L"\\";
+        try {
+            prune(dir.parent_path(), dir);
+        } catch (const fs::filesystem_error&) {
+            // A locked or inaccessible cache entry must not prevent startup.
+        }
     } catch (const std::exception& e) {
         fprintf(stderr, "Paron: %s\n", e.what());
         DWORD mode;
