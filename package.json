@@ -24,6 +24,7 @@
     "make:win32-arm64": "bare-build --name paron --standalone --host win32-arm64 --out ./out/win32-arm64 bin.mjs",
     "make:win32-x64": "bare-build --name paron --standalone --host win32-x64 --out ./out/win32-x64 bin.mjs",
     "build:win": "node scripts/windows.js",
+    "preview:win": "node scripts/windows.js --preview",
     "release:win": "node scripts/windows.js --release",
     "pear:init": "node scripts/pear.js init",
     "pear:build": "node scripts/pear.js build",

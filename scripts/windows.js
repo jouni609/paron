@@ -10,6 +10,10 @@ if (process.platform !== "win32" || process.arch !== "x64") {
   throw Error("Windows x64 required");
 }
 process.chdir(path.join(__dirname, ".."));
+const release = process.argv.includes("--release");
+const preview = process.argv.includes("--preview");
+if (release && preview) throw Error("Choose one packaging mode");
+if (release) require("./check-release")("v" + version);
 const runtime = process.env.PARON_NODE_DIR || path.dirname(process.execPath);
 const sdk =
   process.env.NODE_ROOT ||
@@ -173,10 +177,12 @@ notices.push(
 );
 write(stage + "/THIRD_PARTY.txt", notices.join("\r\n"));
 smoke(stage);
-if (process.argv.includes("--release")) {
-  const name = "paron-" + version + "-win-x64.zip";
-  const zip = path.resolve("dist", name);
-  write("dist/RELEASE_NOTES.md", read("docs/notes.md"));
+if (release || preview) {
+  const dest = release ? "dist" : "out/preview";
+  const name = "paron-" + (release ? version : "dev") + "-win-x64.zip";
+  const zip = path.resolve(dest, name);
+  if (release) write(dest + "/RELEASE_NOTES.md", read("docs/notes.md"));
+  else fs.mkdirSync(dest, { recursive: true });
   run("tar.exe", ["-a", "-cf", zip, "-C", "out/portable", "paron"]);
   const temp = fs.mkdtempSync(path.join(require("os").tmpdir(), "Paron Ä "));
   try {
@@ -188,7 +194,7 @@ if (process.argv.includes("--release")) {
   const hash = createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
   const build = hash.slice(0, 20);
   write(obj + "/build.h", '#define PARON_BUILD L"' + build + '"\n');
-  write(obj + "/bundle.rc", '101 RCDATA "../../dist/' + name + '"\n');
+  write(obj + "/bundle.rc", '101 RCDATA "../../' + dest + "/" + name + '"\n');
   run("cmd.exe", ["/d", "/c", "scripts\\compile-win.cmd", "single"], {
     stdio: "inherit",
   });
@@ -202,12 +208,12 @@ if (process.argv.includes("--release")) {
   } finally {
     fs.rmSync(single, { recursive: true, force: true });
   }
-  fs.copyFileSync(obj + "/single.exe", "dist/paron.exe");
+  fs.copyFileSync(obj + "/single.exe", dest + "/paron.exe");
   const exeHash = createHash("sha256")
-    .update(fs.readFileSync("dist/paron.exe"))
+    .update(fs.readFileSync(dest + "/paron.exe"))
     .digest("hex");
   write(
-    "dist/SHA256SUMS.txt",
+    dest + "/SHA256SUMS.txt",
     exeHash + "  paron.exe\n" + hash + "  " + name + "\n",
   );
   console.log(name, fs.statSync(zip).size, "bytes", hash);
