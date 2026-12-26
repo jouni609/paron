@@ -20,9 +20,10 @@ speech without adding noise suppression, automatic gain control or EQ.
 
 ## Voice processing and transport
 
-- Compare the opt-in C mixer and voice gate with JS using the offline
-  parity check and benchmark. Verify real calls under terminal redraw load
-  before deciding on defaults. Move the playback clock off the JS event
+- Compare the automatically selected C mono mixer and voice gate with
+  `PARON_NATIVE_DSP=0` using the offline parity check and benchmark.
+  Verify real calls under terminal redraw load, including the JS stereo
+  mixer with the native gate. Move the playback clock off the JS event
   loop only after measuring timing and queue pressure.
 - Evaluate native libopus against OpusScript at 24, 48 and 96 kbps.
   Test both encoder/decoder combinations, real speech, mute transitions,
