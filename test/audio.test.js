@@ -235,22 +235,36 @@ test("after a long suspension stale audio expires and the timer starts fresh", (
   audio.schedule = (at) => deadlines.push(at);
   audio.ao = {
     write(pcm) {
-      // The mixer crossfades the first 5 ms after skipping a frame.
-      played.push(pcm.readInt16LE(480));
+      played.push([pcm.readInt16LE(), pcm.readInt16LE(480)]);
       return true;
     },
     quit() {},
   };
-  audio.mixer.push("a", frame(1), 0);
+  audio.mixer.push("a", frame(24000), 0);
   audio.mixer.push("a", frame(2), 990);
   audio.playbackTick(20);
-  t.alike(played, [2]);
+  t.alike(played, [[0, 2]]);
   t.alike(deadlines, [1020]);
   t.is(audio.mixer.expired, 1);
   t.is(audio.mixer.dropped, 1);
   audio.stop();
   audio.playbackTick(1020);
   t.alike(deadlines, [1020]);
+});
+
+test("expired frames cannot trigger concealment or count as a fresh queue overflow", (t) => {
+  const mixer = new Mixer(1920);
+  mixer.conceal = () => frame(24000);
+  mixer.push("a", frame(100), 1);
+  mixer.read(21);
+  mixer.push("a", frame(200), 22);
+  t.is(mixer.read(500), null);
+  t.is(mixer.concealed, 0);
+  for (let i = 0; i < 6; i++) mixer.push("a", frame(300), 501 + i);
+  mixer.push("a", frame(400), 1000);
+  t.is(mixer.dropped, 7);
+  t.is(mixer.expired, 7);
+  t.is(mixer.read(1020).readInt16LE(480), 400);
 });
 
 test("real playout timer coalesces two simultaneous Opus streams and idles", async (t) => {
