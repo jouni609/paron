@@ -502,3 +502,50 @@ test("timed stream stays compatible when one side has disabled datagrams", async
   t.is(a.networkStats()[0].transport, "Stream");
   t.absent(b.peers.get(a.peerId).voice);
 });
+
+test("stream-to-datagram transition carries the last stream frame to prevent reordering loss", (t) => {
+  const room = new Room();
+  const rxLink = new Link(0);
+  const rxVoice = new Voice(null, rxLink);
+  const received = [];
+  const deliver = (buf, now, repaired) => {
+    const data = rxLink.receive(buf, now, repaired);
+    if (data) received.push(data[0]);
+  };
+  let delayedStream = null;
+  let datagramBytes = null;
+  const txLink = new Link(0);
+  const txVoice = new Voice(
+    {
+      send(bytes) {
+        datagramBytes = bytes;
+        return Promise.resolve(true);
+      },
+    },
+    txLink,
+  );
+  room.peers.set("B", {
+    link: txLink,
+    voice: txVoice,
+    channel: { drained: true },
+    messages: {
+      audio: {
+        send(packet) {
+          delayedStream = packet;
+        },
+      },
+    },
+  });
+  // Frame 0 goes on Stream (still in flight when datagrams activate).
+  room.broadcastAudio(Buffer.from([10]));
+  t.ok(delayedStream);
+  // Datagram activates; frame 1 arrives via Datagram BEFORE delayed frame 0.
+  txVoice.until = Infinity;
+  room.broadcastAudio(Buffer.from([11]));
+  t.ok(datagramBytes);
+  rxVoice.receive(datagramBytes, 30, deliver);
+  deliver(delayedStream, 45, false);
+  t.alike(received, [10, 11]);
+  t.is(rxLink.gaps, 0);
+  t.is(rxVoice.recovered, 1);
+});

@@ -9,7 +9,7 @@ static int sample(const uint8_t *p) {
 }
 
 unsigned paron_detect(paron_gate *g, const uint8_t *pcm, double threshold,
-                      const uint8_t *frames[3], double rms[3]) {
+                      const uint8_t *frames[2], double rms[2]) {
     double sum = 0;
     for (unsigned i = 0; i < PARON_BYTES; i += 2) {
         int v = sample(pcm + i);
@@ -23,18 +23,16 @@ unsigned paron_detect(paron_gate *g, const uint8_t *pcm, double threshold,
     } else if (g->hold) {
         g->hold--;
     } else {
-        memcpy(g->history[g->next], pcm, PARON_BYTES);
-        g->energy[g->next] = level;
-        g->next ^= 1;
-        if (g->pending < 2) g->pending++;
+        memcpy(g->history, pcm, PARON_BYTES);
+        g->energy = level;
+        g->pending = 1;
         return 0;
     }
     unsigned count = 0;
-    while (g->pending) {
-        unsigned index = (g->next + 2 - g->pending) % 2;
-        frames[count] = g->history[index];
-        rms[count++] = g->energy[index];
-        g->pending--;
+    if (g->pending) {
+        frames[count] = g->history;
+        rms[count++] = g->energy;
+        g->pending = 0;
     }
     frames[count] = pcm;
     rms[count++] = level;

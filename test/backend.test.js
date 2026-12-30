@@ -434,3 +434,105 @@ test("a write callback error alone is enough to report failed playback", (t) => 
   accept(new Error("late"));
   t.is(errors.length, 1);
 });
+
+test("Windows WASAPI devices are prioritized in lists and default selection", (t) => {
+  const { lists, defaultPair } = require("../lib/audio/devices");
+  const Audio = require("../lib/audio");
+  const devs = [
+    {
+      id: 0,
+      name: "Mic",
+      hostAPIName: "MME",
+      maxInputChannels: 1,
+      maxOutputChannels: 0,
+    },
+    {
+      id: 1,
+      name: "Spk",
+      hostAPIName: "MME",
+      maxInputChannels: 0,
+      maxOutputChannels: 2,
+    },
+    {
+      id: 2,
+      name: "Mic DS",
+      hostAPIName: "Windows DirectSound",
+      maxInputChannels: 1,
+      maxOutputChannels: 0,
+    },
+    {
+      id: 3,
+      name: "Mic WASAPI",
+      hostAPIName: "Windows WASAPI",
+      maxInputChannels: 1,
+      maxOutputChannels: 0,
+    },
+    {
+      id: 4,
+      name: "Spk WASAPI",
+      hostAPIName: "Windows WASAPI",
+      maxInputChannels: 0,
+      maxOutputChannels: 2,
+    },
+  ];
+  const [inputs, outputs] = lists(devs);
+  t.alike(
+    inputs.map((d) => d.hostAPIName),
+    ["Windows WASAPI", "Windows DirectSound", "MME"],
+  );
+  t.alike(
+    outputs.map((d) => d.hostAPIName),
+    ["Windows WASAPI", "MME"],
+  );
+
+  const hostAPIs = {
+    defaultHostAPI: 0,
+    HostAPIs: [
+      { id: 0, name: "MME", defaultInput: 0, defaultOutput: 1 },
+      { id: 1, name: "Windows WASAPI", defaultInput: 3, defaultOutput: 4 },
+    ],
+  };
+  t.alike(defaultPair(devs, hostAPIs), [3, 4]);
+  t.alike(defaultPair(devs, { HostAPIs: [] }), [-1, -1]);
+
+  const opened = [];
+  const backend = portAudio({
+    getDevices: () => devs,
+    getHostAPIs: () => hostAPIs,
+    AudioIO: class extends EventEmitter {
+      constructor({ inOptions, outOptions }) {
+        super();
+        opened.push((inOptions || outOptions).deviceId);
+      }
+      start() {}
+      quit() {}
+      write() {}
+    },
+  });
+  const audio = new Audio({ backend, preferences: null });
+  t.ok(audio.start());
+  t.alike(opened, [3, 4]);
+  audio.stop();
+
+  // If auto-selected WASAPI fails to open (e.g. HFP headset), fall back to -1.
+  const fallback = [];
+  const failingBackend = portAudio({
+    getDevices: () => devs,
+    getHostAPIs: () => hostAPIs,
+    AudioIO: class extends EventEmitter {
+      constructor({ inOptions, outOptions }) {
+        super();
+        const id = (inOptions || outOptions).deviceId;
+        fallback.push(id);
+        if (id === 3 || id === 4) throw new Error("WASAPI unsupported");
+      }
+      start() {}
+      quit() {}
+      write() {}
+    },
+  });
+  const audio2 = new Audio({ backend: failingBackend, preferences: null });
+  t.ok(audio2.start());
+  t.alike(fallback, [3, -1, 4, -1]);
+  audio2.stop();
+});

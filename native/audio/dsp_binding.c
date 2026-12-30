@@ -54,8 +54,8 @@ static napi_value detect(napi_env env, napi_callback_info info) {
         memset(ptr, 0, sizeof(paron_gate));
         return NULL;
     }
-    double threshold, levels[3];
-    const uint8_t *pcm = frame(env, args[1]), *frames[3];
+    double threshold, levels[2];
+    const uint8_t *pcm = frame(env, args[1]), *frames[2];
     if (!pcm || napi_get_value_double(env, args[2], &threshold) != napi_ok ||
         !isfinite(threshold) || threshold < 0) return invalid(env, "Invalid frame or threshold");
     unsigned n = paron_detect(ptr, pcm, threshold, frames, levels);

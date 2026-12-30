@@ -292,7 +292,7 @@ class Session extends EventEmitter {
       this.pans.delete(id);
       this.changed();
     });
-    room.on("audio", ({ peerId, data, target, missing }) => {
+    room.on("audio", ({ peerId, data, target, missing, recovered }) => {
       this.speak(peerId);
       if (
         !this.deaf &&
@@ -300,7 +300,7 @@ class Session extends EventEmitter {
         (!this.privateCall || room.peers.get(peerId) === room.voiceTarget)
       ) {
         try {
-          this.audio.receiveOpus(peerId, data, target, missing);
+          this.audio.receiveOpus(peerId, data, target, missing, recovered);
         } catch {
           this.audio.removePeer(peerId);
         }

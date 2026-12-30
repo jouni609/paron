@@ -134,8 +134,11 @@ test("local clicks leave shared silence and voice queues untouched", (t) => {
 
 test("bounded queue, stale expiry, volume and flush", (t) => {
   const m = new Mixer(2);
-  for (let i = 1; i <= 9; i++) m.push("A", frame(i, 2), 0);
-  t.is(m.read(20).readInt16LE(), 4);
+  for (let i = 1; i <= 11; i++) m.push("A", frame(i, 2), 0);
+  t.is(m.dropped, 3);
+  // Queue is at capacity (frames 4..11): pressure trim skips 4 and plays 5.
+  t.is(m.read(20).readInt16LE(), 5);
+  t.is(m.trimmed, 1);
   m.volume("A", 0);
   t.is(m.read(40), null);
   m.volume("A", 0.5);
@@ -147,13 +150,13 @@ test("bounded queue, stale expiry, volume and flush", (t) => {
   m.flush();
   t.is(m.read(280), null);
 });
-test("VAD restores the last 40 ms, stays open for 200 ms and forgets prior audio on mute", (t) => {
+test("VAD restores the last 20 ms, stays open for 200 ms and forgets prior audio on mute", (t) => {
   const codec = new Codec();
   const send = (x) => codec.encodeChunks(frame(x), 150).map((f) => f.rms);
   t.alike(send(50), []);
   send(60);
   send(70);
-  t.alike(send(800), [60, 70, 800]);
+  t.alike(send(800), [70, 800]);
   t.alike(send(110), [110]);
   for (let i = 0; i < 10; i++) t.alike(send(40), [40]);
   t.alike(send(40), []);
@@ -228,13 +231,13 @@ test("repeated late timer callbacks preserve cadence and all queued speech", (t)
 });
 
 test("cumulative timer lateness is not a suspension of capture or playout", (t) => {
-  // The second tick is 129 ms late, but only 64 ms since the last write.
+  // The second tick is 169 ms late, but only 104 ms since the last write.
   const first = Audio.nextDeadline(20, 105, 0);
   t.is(first, 40);
-  t.is(Audio.nextDeadline(first, 169, 105), 69);
-  t.is(Audio.nextDeadline(69, 170, 169), 89);
+  t.is(Audio.nextDeadline(first, 209, 105), 69);
+  t.is(Audio.nextDeadline(69, 210, 209), 89);
   // An actual process suspension cannot be replayed as a capture burst.
-  t.is(Audio.nextDeadline(89, 1170, 170), 1190);
+  t.is(Audio.nextDeadline(89, 1210, 210), 1230);
 });
 
 test("after a long suspension stale audio expires and the timer starts fresh", (t) => {
@@ -321,19 +324,19 @@ test("audio diagnostics separate overflow, expiry, blocked output and invalid in
   audio.running = true;
   audio.blocked = true;
   audio.ao = { quit() {} };
-  for (let i = 0; i < 7; i++) audio.mixer.push("a", frame(i), 0);
+  for (let i = 0; i < 9; i++) audio.mixer.push("a", frame(i), 0);
   audio.mixer.push("b", frame(0), 0);
-  t.is(audio.getStats().queueMs, 120);
+  t.is(audio.getStats().queueMs, 160);
   audio.receiveOpus("a", Buffer.alloc(0));
   audio.playFrame(20);
   audio.playFrame(200);
-  t.is(audio.mixer.expired, 7);
+  t.is(audio.mixer.expired, 9);
   t.alike(audio.getStats(), {
     backend: "offline",
     dsp: "JS",
     queueMs: 0,
-    peakQueueMs: 120,
-    queueDrops: 8,
+    peakQueueMs: 160,
+    queueDrops: 10,
     concealed: 0,
     trimmed: 0,
     outputSkips: 0,
@@ -513,4 +516,110 @@ test("loud overlapping voices are turned down together instead of distorted", (t
     Math.round(levels.at(-1)),
     Math.round(Codec.calculateRMS(tone(99, 16000))),
   );
+});
+
+test("late datagram repair after PLC refreshes Opus without replaying or adding delay", (t) => {
+  const { audio, receive, play } = receiver();
+  for (let i = 0; i < 10; i++) {
+    receive(i);
+    play();
+  }
+  // Frame 10 is missing and playout conceals it before packet 11 repairs it.
+  t.ok(Codec.calculateRMS(play()) > 1500);
+  const beforeConcealed = audio.getStats().concealed;
+  audio.receiveOpus(
+    "a",
+    (() => {
+      const c = new Codec();
+      const p = Array.from(
+        { length: 12 },
+        (_, i) => c.encodeChunks(tone(i))[0].buffer,
+      );
+      c.destroy();
+      return p[10];
+    })(),
+    20,
+    0,
+    true,
+  );
+  t.is(audio.getStats().queueMs, 0);
+  t.is(audio.mixer.inputs.get("a").extra, 0);
+  t.is(audio.getStats().concealed, beforeConcealed);
+  receive(11);
+  t.is(audio.getStats().queueMs, 20);
+  t.is(audio.mixer.inputs.get("a").extra, 0);
+  t.ok(Codec.calculateRMS(play()) > 1500);
+  audio.stop();
+});
+
+test("fade-out end resets burst state and digital silence trims promptly without PLC overflow", (t) => {
+  const { audio, receive, play } = receiver();
+  for (let i = 0; i < 5; i++) {
+    receive(i);
+    play();
+  }
+  // Three conceal ticks complete fade-out and immediately stop the burst.
+  for (let k = 0; k < 3; k++) play();
+  t.is(audio.mixer.inputs.get("a").readyAt, null);
+  receive(10);
+  t.is(audio.mixer.inputs.get("a").extra, 0);
+
+  // Synthetic PLC fillers must never displace real frames already queued.
+  audio.mixer.flush();
+  for (let i = 0; i < 7; i++) receive(i);
+  const dropsBefore = audio.mixer.dropped;
+  receive(10, 3);
+  t.is(audio.mixer.dropped, dropsBefore);
+  audio.stop();
+
+  // Digital silence trims right after TRIM_WINDOW instead of waiting TRIM_PATIENCE.
+  const m = new Mixer(1920);
+  const zero = Buffer.alloc(1920);
+  for (let i = 0; i < 3; i++) m.push("a", zero, 0, 20);
+  let trimmedTick = null;
+  for (let tick = 0; tick < 60; tick++) {
+    m.read(tick * 20);
+    m.push("a", zero, tick * 20 + 1, 20);
+    if (m.trimmed && trimmedTick === null) trimmedTick = tick;
+  }
+  t.ok(
+    trimmedTick !== null && trimmedTick <= 30,
+    "trimmed at tick " + trimmedTick,
+  );
+});
+
+test("high-target jitter stalls trim smoothly without overflowing", (t) => {
+  const m = new Mixer(1920);
+  m.conceal = () => tone(0, 1000);
+  let sent = 0;
+  // Prime above target=80 ms, then inject periodic 120 ms stalls (6-frame bursts)
+  // that previously overflowed a 6-frame FIFO with trimmed=0.
+  for (let i = 0; i < 5; i++) m.push("a", tone(sent++), 0, 80);
+  for (let tick = 0; tick < 600; tick++) {
+    const now = tick * 20;
+    if (tick % 60 === 25) {
+      for (let k = 0; k < 6; k++) m.push("a", tone(sent++), now, 80);
+    } else if (tick % 60 < 20 || tick % 60 > 25) {
+      m.push("a", tone(sent++), now, 80);
+    }
+    m.read(now);
+  }
+  t.is(m.dropped, 0);
+  t.ok(m.trimmed > 0);
+});
+
+test("aligned and unaligned stereo mixing produce identical PCM", (t) => {
+  const aligned = new Mixer(1920);
+  const unaligned = new Mixer(1920);
+  aligned.stereo = unaligned.stereo = true;
+  for (let i = 0; i < 5; i++) {
+    for (const id of ["a", "b"]) {
+      const pcm = tone(i + (id === "b" ? 3 : 0), 14000);
+      const odd = Buffer.alloc(1921).subarray(1);
+      pcm.copy(odd);
+      aligned.push(id, pcm, i * 20);
+      unaligned.push(id, odd, i * 20);
+    }
+    t.alike(aligned.read(i * 20), unaligned.read(i * 20));
+  }
 });

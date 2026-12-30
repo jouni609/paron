@@ -54,12 +54,24 @@ test("redundancy stops at mute, long pauses, sequence gaps and the packet size l
     t.ok(tx.transmit(envelope(Buffer.alloc(len), seq, now), now));
     await Promise.resolve();
   }
-  t.absent(tx.transmit(envelope(Buffer.alloc(1091), 6, 160), 160));
+  t.is(tx.transmit(envelope(Buffer.alloc(1091), 6, 160), 160), false);
   tx.reset();
   tx.probe(6, 170);
   tx.confirm(6, 171);
   t.ok(tx.transmit(envelope(Buffer.alloc(5), 6, 180), 180));
   t.alike(sent, [15, 28, 15, 15, 1100, 15]);
+});
+
+test("hold and resume restore a valid datagram confirmation in one round trip", (t) => {
+  const packet = envelope(Buffer.from([12]), 0, 20);
+  const tx = path(() => Promise.resolve(true));
+  tx.hold();
+  t.absent(tx.transmit(packet, 100));
+  tx.resume(100);
+  t.ok(tx.transmit(packet, 101));
+  tx.hold();
+  tx.resume(7000);
+  t.absent(tx.transmit(packet, 7001));
 });
 
 test("wrap, duplicate, reordered, malformed and burst losses do not replay stale speech", async (t) => {
