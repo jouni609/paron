@@ -120,15 +120,28 @@ test("local clicks leave shared silence and voice queues untouched", (t) => {
   audio.mixer.stereo = true;
   const silence = Buffer.alloc(1920);
   t.is(audio.withClick(silence), silence);
-  for (const joined of [true, false]) {
+  const sounds = new Set();
+  for (const joined of [
+    true,
+    false,
+    "join",
+    "leave",
+    "micOn",
+    "micOff",
+    "deafOn",
+    "deafOff",
+    "alert",
+  ]) {
     audio.notify(joined);
     const block = audio.withClick(silence);
+    sounds.add(block.toString("hex"));
     t.ok(block.some(Boolean));
     t.absent(silence.some(Boolean));
     t.is(audio.mixer.inputs.size, 0);
     for (let i = 0; i < 5; i++) audio.withClick(silence);
     t.absent(audio.click);
   }
+  t.is(sounds.size, 7);
   audio.stop();
 });
 

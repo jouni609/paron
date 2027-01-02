@@ -35,6 +35,8 @@ class AudioSettings {
     this.options = options;
     this.store = options.store ?? (Engine === Audio ? devices.store() : null);
     this.slot = 0;
+    this.profileName = "";
+    this.editName = null;
     this.raw = false;
     this.selected = [];
     this.closing = null;
@@ -42,8 +44,14 @@ class AudioSettings {
     this.refresh();
     try {
       const saved = this.store?.read();
-      if (saved) {
+      if (!saved) {
+        this.selected = this.defaults.slice();
+        if (options.onPlayback) {
+          this.index = Math.max(0, this.lists[1].indexOf(this.selected[1]));
+        }
+      } else {
         if ([1, 2].includes(saved.slot)) this.slot = saved.slot;
+        this.profileName = this.readName(saved.profiles?.[this.slot] ?? saved);
         if (options.onPlayback) {
           const matches = this.lists[1].filter(
             (d) =>
@@ -65,9 +73,26 @@ class AudioSettings {
       this.message = err.message;
     }
   }
+  readName(pair) {
+    return typeof pair?.name === "string" ? clean(pair.name) : "";
+  }
+  describeDevice(d, direction) {
+    if (!d) return describe(d);
+    const tag =
+      d === this.defaults[direction]
+        ? "[Default] "
+        : d.hostAPIName === "Windows WASAPI"
+          ? "[Recommended] "
+          : "";
+    return tag + describe(d);
+  }
   refresh() {
     this.devices = this.Engine.getDevices();
     this.lists = devices.lists(this.devices);
+    const ids = devices.defaultPair(this.devices, this.Engine.getHostAPIs?.());
+    this.defaults = this.lists.map((list, i) =>
+      list.find((d) => ids[i] !== -1 && d.id === ids[i]),
+    );
     this.selected = this.lists.map((list, i) =>
       list.find((d) => same(d, this.selected[i])),
     );
@@ -97,6 +122,7 @@ class AudioSettings {
       const pair =
         data?.profiles?.[this.slot] ??
         (!this.slot && !data?.profiles ? data : null);
+      this.profileName = this.readName(pair);
       if (pair) {
         const ids = devices.resolve(this.devices, pair);
         this.selected = this.lists.map((list, i) =>
@@ -120,13 +146,24 @@ class AudioSettings {
       return;
     }
     if (this.busy) return;
+    if (this.editName !== null) {
+      if (k === "return") {
+        this.profileName = this.editName.trim();
+        this.editName = null;
+        this.message = "T to save profile.";
+      } else if (k === "escape") this.editName = null;
+      else this.editName = filterText(this.editName, k);
+      return this.paint();
+    }
     if (
-      k.toLowerCase() === "p" &&
+      ["p", "n"].includes(k.toLowerCase()) &&
       this.index === null &&
       this.store?.profiles &&
       !this.options.onPlayback
     ) {
-      return this.cycleProfile();
+      if (k.toLowerCase() === "p") return this.cycleProfile();
+      this.editName = this.profileName;
+      return this.paint();
     }
     if (this.index !== null) {
       if (k === "/" && this.filter === null) {
@@ -215,8 +252,9 @@ class AudioSettings {
       const prefs = { input, output };
       devices.resolve(this.devices, prefs);
       if (this.options.live) await this.options.live.switchDevices(prefs);
-      if (this.store?.profiles) this.store.save(input, output, this.slot);
-      else this.store?.save(input, output);
+      if (this.store?.profiles) {
+        this.store.save(input, output, this.slot, this.profileName);
+      } else this.store?.save(input, output);
       this.options.onSave?.();
       this.message = "Saved. These devices will be used for calls.";
     } catch (e) {
@@ -467,11 +505,19 @@ class AudioSettings {
     ) {
       row(
         1,
-        "P  Profile " + (this.slot + 1) + " / 3  " + "─".repeat(w - 22),
+        this.editName !== null
+          ? "Name > " + suffix(this.editName, w - 13) + "_"
+          : "P  Profile " +
+              (this.slot + 1) +
+              " / 3  N Rename  " +
+              this.profileName,
         false,
         5,
       );
-      click(1, 2, 16, "p");
+      if (this.editName === null) {
+        click(1, 2, 16, "p");
+        click(1, 20, 8, "n");
+      }
     }
     if (this.index !== null) {
       const list = this.matches;
@@ -491,7 +537,11 @@ class AudioSettings {
       );
       list.slice(start, start + count).forEach((d, i) => {
         const active = start + i === this.index;
-        row(3 + i, (active ? "> " : "  ") + describe(d), active);
+        row(
+          3 + i,
+          (active ? "> " : "  ") + this.describeDevice(d, this.focus),
+          active,
+        );
         click(3 + i, 0, w, () => {
           if (this.index === null || this.matches[start + i] !== d) return;
           this.index = start + i;
@@ -536,7 +586,7 @@ class AudioSettings {
         }
         const active = !this.audio && this.focus === i;
         row(2 + i * 3, (active ? "> " : "  ") + name, active, 3);
-        wrap(describe(this.selected[i]), w - 5)
+        wrap(this.describeDevice(this.selected[i], i), w - 5)
           .slice(0, 2)
           .forEach((v, j) => row(3 + i * 3 + j, "  " + v));
       });
@@ -593,6 +643,10 @@ class AudioSettings {
             ? "↑↓ Select    Enter OK    R Refresh"
             : "↑↓ Enter OK   B Compare   R Refresh",
       );
+    }
+    if (this.editName !== null) {
+      row(h - 2, "Enter Accept   Esc Cancel", false, 3);
+      row(h - 1, "T saves after editing", false, 3);
     }
     return lines;
   }
