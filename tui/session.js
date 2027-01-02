@@ -30,6 +30,7 @@ class Session extends EventEmitter {
     this.started = null;
     this.bitrate = 48000;
     this.code = "";
+    this.messageSeq = 0;
   }
   changed() {
     if (!this.closed) this.emit("change");
@@ -61,8 +62,13 @@ class Session extends EventEmitter {
       audio.emit("error", new Error("Audio device stopped responding."));
     }
     const duration = this.duration;
-    let dirty = duration !== this.lastDuration;
+    const callLeft = this.callRequest?.incoming
+      ? Math.max(0, Math.ceil((this.callRequest.expires - now) / 1000))
+      : 0;
+    let dirty =
+      duration !== this.lastDuration || callLeft !== this.lastCallLeft;
     this.lastDuration = duration;
+    this.lastCallLeft = callLeft;
     for (const { peerId } of this.people) {
       const rms = this.peaks.get(peerId) || 0;
       const level = Math.max(
@@ -96,6 +102,7 @@ class Session extends EventEmitter {
     const time = new Date().toTimeString().slice(0, 5);
     const message = {
       ...details,
+      seq: ++this.messageSeq,
       mine,
       name: String(name || "").slice(0, 64),
       text: String(text ?? "").slice(0, 2048),

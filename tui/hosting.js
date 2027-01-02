@@ -72,22 +72,55 @@ async function counts(app) {
 }
 const room = {
   room: "Roster, topic and pin",
+  channel: "voice path · games/one",
   lock: "Require approval",
   unlock: "Admit new valid invites",
   requests: "List join requests",
   approve: "name or #key",
   deny: "name or #key",
-  admin: "promote name",
-  demote: "revoke admin",
   kick: "remove name",
   ban: "block name by key",
-  unban: "#key",
-  channel: "voice path · games/one",
-  ticket: "minutes · new invite",
   topic: "room topic",
   welcome: "greeting",
   pin: "public notice",
+  admin: "promote name",
+  demote: "revoke admin",
+  unban: "#key",
+  bans: "List blocked keys",
+  ticket: "minutes (default 60) · new invite",
 };
+const memberOps = ["room", "channel"];
+const adminOps = [
+  ...memberOps,
+  "lock",
+  "unlock",
+  "requests",
+  "approve",
+  "deny",
+  "kick",
+  "ban",
+  "topic",
+  "welcome",
+  "pin",
+];
+const ownerOps = [...adminOps, "admin", "demote", "unban", "bans", "ticket"];
+
+function roomCommands(session) {
+  const h = session?.room?.managed;
+  if (!h) return {};
+  const role = h.local?.role || (h.host ? "owner" : null);
+  const allowed =
+    role === "owner"
+      ? ownerOps
+      : role === "admin"
+        ? adminOps
+        : role === "member"
+          ? memberOps
+          : ["room"];
+  const list = {};
+  for (const op of allowed) list[op] = room[op];
+  return list;
+}
 function execute(app, op, arg) {
   if (op === "counts") return counts(app);
   if (op === "host") {
@@ -112,15 +145,31 @@ function execute(app, op, arg) {
       const name =
         key === s.room.publicKey
           ? s.name
-          : h.links.get(key)?.name || "Connecting";
-      note(name + " · " + m.role + " · " + m.channel);
+          : h.links.get(key)?.name || m.name || "#" + key.slice(0, 8);
+      const offline =
+        key !== s.room.publicKey && !s.room.peers.has(key) ? " · no link" : "";
+      note(name + " · " + m.role + " · " + m.channel + offline);
     }
     if (h.topicText) note("Topic · " + h.topicText);
     if (h.pin) note("Pinned · " + h.pin);
     return;
   }
+  if (op === "bans") {
+    if (!h.host) throw Error("Owner only");
+    if (!h.bans.size) {
+      note("No blocked keys");
+      return;
+    }
+    for (const key of h.bans) {
+      const name = h.bannedNames?.get(key);
+      note((name ? name + " " : "") + "#" + key);
+    }
+    return;
+  }
   if (op === "ticket") {
-    h.issue(Number(arg));
+    const trimmed = arg.trim();
+    const minutes = trimmed ? Number(trimmed) : 60;
+    h.issue(minutes);
     app.mode = "invite";
     return;
   }
@@ -145,4 +194,4 @@ function execute(app, op, arg) {
   h.command(op, arg);
   if (h.host) note("Room updated · /room");
 }
-module.exports = { lobby, room, execute };
+module.exports = { lobby, room, roomCommands, execute };

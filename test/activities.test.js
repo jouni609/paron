@@ -135,9 +135,11 @@ test("consent precedes file bytes, verified downloads are unique and polls work"
   const downloads = fs.readdirSync(path.join(dir, "downloads"));
   t.is(downloads.length, 2);
   for (const name of downloads) {
-    t.ok(/^[a-f0-9]{24}\.download$/.test(name));
+    t.ok(/^test-file-[a-f0-9]{12}\.download$/.test(name));
     t.alike(fs.readFileSync(path.join(dir, "downloads", name)), bytes);
   }
+  // Offer tickets are 6 hex chars and sizes are human-readable.
+  t.ok(b.history.some((m) => m.text.includes("26.4 KiB")));
   action(a, "poll", "Play?");
   await until(() => b.poll);
   action(b, "vote", "yes");
@@ -145,8 +147,19 @@ test("consent precedes file bytes, verified downloads are unique and polls work"
   action(b, "vote", "no");
   await until(() => a.poll.votes.get(b.room.publicKey) === false);
   t.is(a.poll.votes.size, 1);
+  action(a, "poll", "close");
+  await until(() => !b.poll);
+  t.absent(a.poll);
+  t.ok(b.history.some((m) => m.text.includes("closed poll")));
   action(a, "ready");
-  await until(() => b.poll.question === "Ready?");
+  await until(() => b.poll?.question === "Ready?");
+  action(a, "poll", "off");
+  await until(() => !b.poll);
+  action(a, "timer", "5m");
+  await until(() => b.remaining === 300);
+  action(a, "timer", "stop");
+  await until(() => !b.deadline && b.remaining === 0);
+  t.ok(b.history.some((m) => m.text.includes("stopped the timer")));
   action(a, "timer", "5s");
   await until(() => b.remaining === 5);
   features.tick(b, Date.now() + 5500);
@@ -172,4 +185,152 @@ test("unsafe links cannot open and a valid first press only previews", async (t)
   app.key("o");
   t.ok(render(app, 80, 24, 1).join("").includes("https://example.org/"));
   await app.leave();
+});
+
+test("transfer UX: path normalization, human sizes, optional ticket, progress, /cancel and safe filenames", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paron-xfer-ux-"));
+  t.teardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // formatBytes and formatTimer
+  t.is(Transfers.formatBytes(842), "842 B");
+  t.is(Transfers.formatBytes(124 * 1024), "124 KiB");
+  t.is(Transfers.formatBytes(Math.round(3.7 * 1024 * 1024)), "3.7 MiB");
+  t.is(features.formatTimer(299), "04:59");
+  t.is(features.formatTimer(3661), "1:01:01");
+
+  // Path normalization strips quotes and expands ~/ and ~\
+  const sample = path.join(dir, "notes.txt");
+  fs.writeFileSync(sample, "hello world");
+  t.is(Transfers.normalizePath('"' + sample + '"'), sample);
+  t.is(Transfers.normalizePath("'" + sample + "'"), sample);
+  t.is(
+    Transfers.normalizePath("~/test-file.txt"),
+    path.join(os.homedir(), "test-file.txt"),
+  );
+  t.is(
+    Transfers.normalizePath("~\\test-file.txt"),
+    path.join(os.homedir(), "test-file.txt"),
+  );
+
+  // Safe filename preserves sanitized ASCII stem, strips remote extension and prevents traversal.
+  t.ok(
+    /^notes-[a-f0-9]{12}\.download$/.test(Transfers.safeFilename("notes.txt")),
+  );
+  t.ok(
+    /^ignored-[a-f0-9]{12}\.download$/.test(
+      Transfers.safeFilename("../ignored.exe"),
+    ),
+  );
+  t.ok(
+    /^evil-[a-f0-9]{12}\.download$/.test(
+      Transfers.safeFilename("..\\..\\evil.bat"),
+    ),
+  );
+  t.ok(/^[a-f0-9]{12}\.download$/.test(Transfers.safeFilename("你好.pdf")));
+
+  // Two-sided transfer with quoted path, optional ticket, progress and /cancel.
+  const peerA = { name: "Alice" };
+  const peerB = { name: "Bob" };
+  const peerC = { name: "Carol" };
+  let changesA = 0,
+    changesB = 0;
+  const logsA = [],
+    logsB = [];
+  let txB, txA;
+  const sessionA = {
+    log: (_n, m) => logsA.push(m),
+    changed: () => changesA++,
+    room: {
+      action(a, p) {
+        if (p === peerB) txB.receive(peerA, a);
+        return 1;
+      },
+    },
+  };
+  const sessionB = {
+    log: (_n, m) => logsB.push(m),
+    changed: () => changesB++,
+    room: {
+      action(a, p) {
+        if (p === peerA) txA.receive(peerB, a);
+        return 1;
+      },
+    },
+  };
+  txA = new Transfers(sessionA, dir);
+  txB = new Transfers(sessionB, dir);
+
+  // Quoted path works in offer() and relative paths are still rejected.
+  t.exception(() => txA.offer(peerB, "relative.txt"), /absolute/);
+  txA.offer(peerB, '"' + sample + '"');
+  t.is(txB.offers.size, 1);
+  const ticket = [...txB.offers.keys()][0];
+  t.ok(/^[a-f0-9]{6}$/.test(ticket));
+  t.ok(txA.progress.waiting);
+  t.is(txA.progress.name, "notes.txt");
+  t.is(txA.progress.peer, "Bob");
+
+  // Second offer from another peer requires explicit ID for /accept and /decline.
+  txB.receive(peerC, {
+    kind: "offer",
+    wire: "b".repeat(24),
+    name: "other.txt",
+    size: 10,
+    digest: "0".repeat(64),
+  });
+  t.is(txB.offers.size, 2);
+  t.exception(() => txB.decide("", true), /Multiple offers/);
+  t.exception(() => txB.decide("", false), /Multiple offers/);
+
+  // Sender cancels pending offer; receiver's offer is cleared immediately.
+  txA.cancel();
+  t.absent(txA.out);
+  t.absent(txA.progress);
+  t.is(txB.offers.size, 1);
+  t.ok(logsB.some((m) => m.includes("Alice cancelled notes.txt")));
+
+  // Now only 1 offer (from Carol) remains: /decline without ID works!
+  txB.decide("", false);
+  t.is(txB.offers.size, 0);
+
+  // Pause mid-transfer to test progress & receiver-initiated /cancel.
+  const big = path.join(dir, "big.bin");
+  fs.writeFileSync(big, Buffer.alloc(36 * 1024, 7));
+  let holdAck = null;
+  const origActionB = sessionB.room.action;
+  sessionB.room.action = (a, p) => {
+    if (a.kind === "ack" && a.offset < 36 * 1024) {
+      holdAck = a;
+      return 1;
+    }
+    return origActionB(a, p);
+  };
+  txA.offer(peerB, big);
+  // /accept without ID works when 1 offer is pending.
+  txB.decide("", true);
+  t.ok(holdAck);
+  t.ok(txB.progress);
+  t.is(txB.progress.direction, "download");
+  t.is(txB.progress.transferred, 12 * 1024);
+  t.is(txB.progress.total, 36 * 1024);
+  t.is(txB.progress.percent, 33);
+  t.ok(changesA > 0 && changesB > 0);
+
+  // Spoofed cancel from another peer is ignored.
+  txA.receive(peerC, { kind: "cancel", wire: txA.out.wire });
+  t.ok(txA.out);
+
+  // Receiver cancels -> frees both sides immediately!
+  txB.cancel();
+  t.absent(txB.input);
+  t.absent(txA.out);
+  t.absent(txA.progress);
+  t.absent(txB.progress);
+  // Sender can immediately start a new transfer without waiting 60s.
+  sessionB.room.action = origActionB;
+  txA.offer(peerB, sample);
+  t.ok(txA.out);
+  txB.decide("", true);
+  t.absent(txA.out);
+  t.absent(txB.input);
 });

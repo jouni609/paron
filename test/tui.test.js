@@ -320,3 +320,177 @@ test("leave followed by join waits for previous session close", async (t) => {
   await a.leave();
   t.is(a.closing, null);
 });
+
+test("action bar, formatted timer, poll sidebar marks, and hidden-chat unread counts", async (t) => {
+  const { cells } = require("../tui/screen");
+  const Transfers = require("../tui/transfers");
+  const clickLabel = (lines, label) => {
+    const plain = lines.map((r) => r.replace(/\x1b\[[0-9;]*m/g, ""));
+    const y = plain.findIndex((r) => r.includes(label));
+    if (y === -1) throw Error("Missing " + label);
+    const x = cells(plain[y].slice(0, plain[y].indexOf(label)));
+    return lines.mouse({ x: x + 2, y: y + 1, delta: 0 });
+  };
+
+  const a = demo();
+  await a.join();
+  const s = a.session;
+  s.demo = false;
+  s.status = "Joined";
+  const selfKey = "a".repeat(64);
+  const ainoKey = "b".repeat(64);
+  const eeliKey = "c".repeat(64);
+  s.people = [
+    {
+      peerId: selfKey,
+      key: selfKey,
+      name: "Guest",
+      isSelf: true,
+      isMuted: false,
+    },
+    {
+      peerId: ainoKey,
+      key: ainoKey,
+      name: "Aino",
+      isSelf: false,
+      isMuted: false,
+    },
+    {
+      peerId: eeliKey,
+      key: eeliKey,
+      name: "Eeli",
+      isSelf: false,
+      isMuted: true,
+    },
+  ];
+  const sentActions = [];
+  const ainoPeer = {
+    peerId: ainoKey,
+    key: ainoKey,
+    name: "Aino",
+    social: true,
+    listening: true,
+  };
+  s.audio = {
+    running: true,
+    setMute() {},
+    resetEncoder() {},
+    mixer: { flush() {} },
+    close() {},
+  };
+  s.room = {
+    peerId: selfKey,
+    publicKey: selfKey,
+    isMuted: false,
+    peers: new Map([[ainoKey, ainoPeer]]),
+    setMute(v) {
+      this.isMuted = v;
+    },
+    action(payload) {
+      sentActions.push(payload);
+      return 1;
+    },
+    networkStats: () => [],
+    leave() {},
+  };
+
+  // Formatted timer in room view and /speakers view.
+  s.remaining = 299;
+  t.ok(render(a, 90, 24, 1).join("\n").includes("04:59"));
+  t.absent(render(a, 90, 24, 1).join("\n").includes("299s"));
+  a.mode = "speakers";
+  t.ok(render(a, 64, 16, 1).join("\n").includes("04:59"));
+  a.mode = "room";
+
+  // Active poll shows action bar with [Yes]/[No] and sidebar ✓ / ✗ / ? marks.
+  s.poll = {
+    id: "d".repeat(24),
+    owner: ainoKey,
+    question: "Ready?",
+    votes: new Map([[ainoKey, true]]),
+  };
+  let frame = render(a, 96, 24, 1);
+  const text = frame.join("\n");
+  t.ok(text.includes("Ready? · Yes 1 / No 0"));
+  t.ok(text.includes("[Yes]"));
+  t.ok(text.includes("[No]"));
+  t.ok(text.includes("✓ Aino"));
+  t.ok(text.includes("? Guest"));
+  t.ok(text.includes("? Eeli"));
+  clickLabel(frame, "[No]");
+  t.is(s.poll.votes.get(selfKey), false);
+  t.ok(render(a, 96, 24, 1).join("\n").includes("✗ Guest"));
+
+  // Active transfer progress bar + [Cancel] button (higher priority than poll).
+  s.transfers = new Transfers(s, null);
+  s.transfers.out = {
+    peer: ainoPeer,
+    wire: "e".repeat(24),
+    name: "clip.wav",
+    size: 1000,
+    bytes: Buffer.alloc(1000),
+    offset: 500,
+    accepted: true,
+    expires: Date.now() + 60000,
+  };
+  frame = render(a, 96, 24, 1);
+  t.ok(frame.join("\n").includes("50%"));
+  t.ok(frame.join("\n").includes("clip.wav"));
+  clickLabel(frame, "[Cancel]");
+  t.absent(s.transfers.out);
+
+  // Pending file offer + [Decline] button.
+  s.transfers.receive(ainoPeer, {
+    kind: "offer",
+    wire: "f".repeat(24),
+    name: "map.png",
+    size: 2048,
+    digest: "0".repeat(64),
+  });
+  frame = render(a, 96, 24, 1);
+  t.ok(frame.join("\n").includes("File from Aino: map.png (2 KiB)"));
+  clickLabel(frame, "[Decline]");
+  t.is(s.transfers.offers.size, 0);
+
+  // Incoming private call request + [Decline] and [Accept] in compact and speakers views.
+  s.callRequest = {
+    peer: ainoPeer,
+    id: "1".repeat(24),
+    incoming: true,
+    expires: Date.now() + 20000,
+  };
+  a.mode = "speakers";
+  frame = render(a, 64, 16, 1);
+  t.ok(frame.join("\n").includes("Call from Aino"));
+  t.ok(frame.join("\n").includes("[Accept]"));
+  clickLabel(frame, "[Decline]");
+  t.absent(s.callRequest);
+
+  // Hidden-chat unread counts in compact mode (C) and /speakers view.
+  a.mode = "room";
+  render(a, 90, 24, 1); // marks existing messages as seen
+  a.key("c");
+  t.ok(a.compact);
+  s.log("Aino", "hey @Guest", false, { mention: true });
+  s.log("DM ← Aino", "secret", false, { private: true });
+  const compactFrame = render(a, 80, 20, 1).join("\n");
+  t.ok(compactFrame.includes("1 unread"));
+  t.ok(compactFrame.includes("1 @"));
+  t.ok(compactFrame.includes("1 DM"));
+
+  a.mode = "speakers";
+  const speakersFrame = render(a, 70, 16, 1).join("\n");
+  t.ok(speakersFrame.includes("1 unread"));
+  t.ok(speakersFrame.includes("1 @"));
+  t.ok(speakersFrame.includes("1 DM"));
+
+  // Narrow 38x13 with action bar stays strictly within terminal bounds.
+  a.mode = "room";
+  a.compact = false;
+  const tiny = render(a, 38, 13, 1);
+  t.is(tiny.length, 13);
+  t.ok(tiny.every((l) => cells(l) < 38));
+  // Viewing chat clears unread counts.
+  t.alike(a.unreadCounts(), { total: 0, mentions: 0, dms: 0 });
+  await a.leave();
+});

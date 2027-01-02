@@ -470,3 +470,151 @@ for (const interruption of ["disconnect", "kick", "ban"]) {
     },
   );
 }
+
+test("managed rooms expose roles, channels, missing members, role-filtered commands, /bans, /ticket and channel-filtered mixer", async (t) => {
+  const local = await net(3);
+  const hosting = require("../tui/hosting");
+  const { cells } = require("../tui/screen");
+  const makeApp = (name) =>
+    new App(
+      { name, textOnly: true, bootstrap: local.bootstrap },
+      () => {},
+      () => {},
+      () => {},
+    );
+  const owner = makeApp("Owner");
+  const admin = makeApp("Admin");
+  const member = makeApp("Member");
+  t.teardown(async () => {
+    await Promise.all([owner.leave(), admin.leave(), member.leave()]);
+    await local.destroy();
+  });
+
+  const hostingCmds = (app) =>
+    app.extraCommands.filter(([, , , ext]) => ext === hosting).map(([n]) => n);
+
+  await hosting.execute(owner, "host", "");
+  const h = owner.session.room.managed;
+
+  // /ticket defaults to 60 minutes and separates Owner only vs range errors.
+  const beforeLink = h.link;
+  hosting.execute(owner, "ticket", "");
+  t.is(owner.mode, "invite");
+  t.not(h.link, beforeLink);
+  owner.key("escape");
+  t.exception(() => hosting.execute(owner, "ticket", "0"), /1–1440 minutes/);
+  t.exception(() => hosting.execute(owner, "ticket", "2000"), /1–1440 minutes/);
+
+  // Join admin and member.
+  admin.target = h.link;
+  member.target = h.link;
+  await admin.join();
+  await member.join();
+  await until(
+    () =>
+      owner.session.people.length === 3 &&
+      admin.session.people.length === 3 &&
+      member.session.people.length === 3,
+  );
+
+  // Role-filtered command menu: member -> admin -> owner.
+  t.alike(hostingCmds(member), ["room", "channel"]);
+  t.exception(() => hosting.execute(member, "ticket", "10"), /Owner only/);
+  t.exception(() => hosting.execute(member, "bans", ""), /Owner only/);
+
+  h.command("admin", admin.session.room.publicKey);
+  await until(() => admin.session.room.managed.local?.role === "admin");
+
+  const adminList = hostingCmds(admin);
+  t.ok(adminList.includes("kick"));
+  t.ok(adminList.includes("ban"));
+  t.ok(adminList.includes("lock"));
+  t.absent(adminList.includes("admin"));
+  t.absent(adminList.includes("bans"));
+  t.absent(adminList.includes("ticket"));
+
+  const ownerList = hostingCmds(owner);
+  t.ok(ownerList.includes("admin"));
+  t.ok(ownerList.includes("demote"));
+  t.ok(ownerList.includes("unban"));
+  t.ok(ownerList.includes("bans"));
+  t.ok(ownerList.includes("ticket"));
+
+  // getMembers() includes role and channel.
+  h.command("channel", "games/red", member.session.room.publicKey);
+  await until(
+    () =>
+      owner.session.people.find((p) => p.name === "Member")?.channel ===
+      "games/red",
+  );
+  const ownerMembers = owner.session.room.getMembers();
+  t.is(ownerMembers.find((p) => p.isSelf)?.role, "owner");
+  t.is(ownerMembers.find((p) => p.isSelf)?.channel, "lobby");
+  t.is(ownerMembers.find((p) => p.name === "Admin")?.role, "admin");
+  t.is(ownerMembers.find((p) => p.name === "Member")?.role, "member");
+  t.is(ownerMembers.find((p) => p.name === "Member")?.channel, "games/red");
+
+  // Sidebar shows role badges, channel groups, and missing members ("no link").
+  const fakeMissingKey = "9".repeat(64);
+  h.members.set(fakeMissingKey, {
+    role: "member",
+    channel: "lobby",
+    name: "GhostPeer",
+  });
+  const roomFrame = render(owner, 100, 24, 1).join("\n");
+  t.ok(roomFrame.includes("[owner]"));
+  t.ok(roomFrame.includes("[admin]"));
+  t.ok(roomFrame.includes("# lobby"));
+  t.ok(roomFrame.includes("# games/red"));
+  t.ok(roomFrame.includes("GhostPeer"));
+  t.ok(roomFrame.includes("no link"));
+  h.members.delete(fakeMissingKey);
+
+  // Mixer and Stereo radar filter to same-channel peers and separate other channels.
+  t.alike(
+    owner.mixPeers.map((p) => p.name),
+    ["Admin"],
+  );
+  owner.mode = "volume";
+  const mixerFrame = render(owner, 80, 20, 1).join("\n");
+  t.ok(mixerFrame.includes("# lobby"));
+  t.ok(mixerFrame.includes("Admin"));
+  t.ok(mixerFrame.includes("Other channels"));
+  t.ok(mixerFrame.includes("Member"));
+  owner.key("right");
+  t.is(owner.session.volumes.get(admin.session.room.publicKey), 110);
+  t.absent(owner.session.volumes.has(member.session.room.publicKey));
+  owner.key("tab");
+  t.is(owner.mode, "radar");
+  owner.key("right");
+  t.is(owner.session.pans.get(admin.session.room.publicKey), 10);
+  t.absent(owner.session.pans.has(member.session.room.publicKey));
+  owner.mode = "room";
+
+  // Pending join requests show action bar for owner/admin but not member.
+  const waitingKey = "8".repeat(64);
+  h.waiting.set(waitingKey, { name: "Newcomer", expires: Date.now() + 60000 });
+  const ownerWithReq = render(owner, 90, 24, 1);
+  t.ok(ownerWithReq.join("\n").includes("1 join request · /requests"));
+  t.absent(render(member, 90, 24, 1).join("\n").includes("join request"));
+  // Click [View] on action bar to log requests.
+  const reqRowIdx = ownerWithReq.findIndex((r) => r.includes("[View]"));
+  const reqX = cells(
+    ownerWithReq[reqRowIdx].slice(0, ownerWithReq[reqRowIdx].indexOf("[View]")),
+  );
+  ownerWithReq.mouse({ x: reqX + 2, y: reqRowIdx + 1, delta: 0 });
+  t.ok(owner.session.history.some((m) => m.text.includes("Newcomer")));
+  h.waiting.delete(waitingKey);
+
+  // /ban stores display name so /bans shows "Name #key" and /unban clears it.
+  const memberKey = member.session.room.publicKey;
+  hosting.execute(owner, "ban", "Member");
+  await until(() => !h.members.has(memberKey));
+  hosting.execute(owner, "bans", "");
+  t.ok(owner.session.history.some((m) => m.text === "Member #" + memberKey));
+  hosting.execute(owner, "unban", "#" + memberKey);
+  t.absent(h.bans.has(memberKey));
+  t.absent(h.bannedNames.has(memberKey));
+  hosting.execute(owner, "bans", "");
+  t.ok(owner.session.history.at(-1).text === "No blocked keys");
+});
