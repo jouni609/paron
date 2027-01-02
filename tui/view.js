@@ -11,7 +11,13 @@ const {
   names,
   suffix,
 } = require("./screen");
-const { roomView } = require("./room-view");
+const {
+  roomView,
+  actionBarInfo,
+  drawActionBar,
+  formatUnread,
+} = require("./room-view");
+const { formatTimer } = require("./activities");
 const { helpView } = require("./help");
 const { targets } = require("./mouse");
 
@@ -614,23 +620,48 @@ function panel(ui, app, status) {
         (a, b) =>
           Number(s.active.has(b.peerId)) - Number(s.active.has(a.peerId)),
       );
-    const count = h - 6;
+    const bar = h >= 10 ? actionBarInfo(app) : null;
+    const count = Math.max(1, h - 6);
     const offset = Math.min(
       app.speakerOffset || 0,
       Math.max(0, peers.length - count),
     );
     const bars = w >= 55 ? 16 : 8;
-    paired(
-      2,
-      s.room?.voiceTarget ? "Private voice" : "Mic " + s.micLabel,
-      s.remaining ? s.remaining + "s" : s.duration,
-      5,
-    );
+    const unread = app.unreadCounts();
+    const unreadText = formatUnread(unread);
+    const leftBase = s.room?.voiceTarget
+      ? "Private voice"
+      : "Mic " + s.micLabel;
+    const rightText = s.remaining
+      ? "◷ " + formatTimer(s.remaining)
+      : s.duration;
+    if (unreadText) {
+      const rightW = Math.min(w - 4, cells(rightText) + 2);
+      const baseW = Math.min(w - rightW, 2 + cells(leftBase));
+      const unreadW = Math.max(0, w - rightW - baseW);
+      row(
+        2,
+        part("  " + leftBase, baseW, 5),
+        part(
+          "  ·  " + unreadText,
+          unreadW,
+          unread.mentions || unread.dms ? 6 : 5,
+        ),
+        part(rightText, rightW, 3),
+      );
+      if (unreadW > 0) ui.click(2, baseW, unreadW, "escape");
+    } else {
+      paired(2, leftBase, rightText, 5);
+    }
     ui.wheel(3, count, 0, w, ui.navigate);
+    const myChannel = s.room?.managed?.local?.channel;
     peers.slice(offset, offset + count).forEach((m, i) => {
-      const live = s.active.has(m.peerId) && !m.isMuted;
-      const tag =
-        m.listening === false
+      const ch = m.channel || s.room?.managed?.members.get(m.key)?.channel;
+      const otherChannel = !!myChannel && !!ch && ch !== myChannel;
+      const live = !otherChannel && s.active.has(m.peerId) && !m.isMuted;
+      const tag = otherChannel
+        ? "#" + ch.slice(0, 4)
+        : m.listening === false
           ? "text"
           : m.isMuted
             ? "mute"
@@ -642,8 +673,10 @@ function panel(ui, app, status) {
         live,
         m.name,
         tag.padEnd(5) + " " + s.meter(m.peerId, bars),
+        otherChannel ? 3 : 2,
       );
     });
+    if (bar) drawActionBar(ui, bar, bottom - 2, true);
     footer("↑↓  M Mic   D Sound   Esc Back", { "M Mic": "m", "D Sound": "d" });
   } else if (mode === "volume" || mode === "radar") {
     const radar = mode === "radar";
@@ -653,13 +686,31 @@ function panel(ui, app, status) {
         ? "Mono output · pan inactive"
         : "L  ← Stereo →  R    A Auto"
       : "Level 0–200%    F Focus";
-    full(2, hint, 3);
+    const hManaged = s.room?.managed;
+    if (hManaged?.local) {
+      paired(2, hint, "# " + hManaged.local.channel, 3, 5);
+    } else {
+      full(2, hint, 3);
+    }
     ui.links(2, 2, hint, { "A Auto": "a", "F Focus": "f" });
-    const peers = s.people.slice(1);
-    const selected = Math.min(app.volumeIndex, peers.length - 1);
-    const start = Math.max(0, selected - (h - 6));
-    if (!peers.length) full(3, "Waiting for peers", 3);
-    peers.slice(start, start + h - 5).forEach((m, i) => {
+    const peers = app.mixPeers;
+    const otherPeers = hManaged?.local
+      ? s.people.slice(1).filter((m) => !peers.includes(m))
+      : [];
+    const maxRows = h - 5;
+    const selected = Math.min(app.volumeIndex, Math.max(0, peers.length - 1));
+    const start = Math.max(0, selected - (maxRows - 1));
+    const visible = peers.slice(start, start + maxRows);
+    if (!peers.length) {
+      full(
+        3,
+        otherPeers.length
+          ? "No one else in #" + hManaged.local.channel
+          : "Waiting for peers",
+        3,
+      );
+    }
+    visible.forEach((m, i) => {
       const level = s.volumes.get(m.peerId) ?? 100;
       const pan = s.pan(m.peerId);
       const n = w >= 58 ? 21 : 11;
@@ -687,7 +738,7 @@ function panel(ui, app, status) {
           value.padStart(5),
       );
       ui.click(3 + i, 0, w, (col) => {
-        const index = s.people.findIndex((p) => p.peerId === m.peerId) - 1;
+        const index = app.mixPeers.findIndex((p) => p.peerId === m.peerId);
         if (index < 0) return;
         app.volumeIndex = index;
         const x = col - (w - n - 9);
@@ -701,6 +752,17 @@ function panel(ui, app, status) {
         app.paint();
       });
     });
+    if (otherPeers.length) {
+      let y = 3 + Math.max(1, visible.length);
+      if (y < bottom - 1) {
+        full(y++, "Other channels", 3);
+        for (const m of otherPeers) {
+          if (y >= bottom - 1) break;
+          const ch = m.channel || hManaged.members.get(m.key)?.channel || "";
+          paired(y++, "  " + m.name, ch ? "# " + ch : "", 3, 3);
+        }
+      }
+    }
     footer(
       "↑↓ ←→  Tab " + (radar ? "Mixer" : "Radar") + "  F Focus  Esc Back",
       { "Tab Mixer": "tab", "Tab Radar": "tab", "F Focus": "f" },

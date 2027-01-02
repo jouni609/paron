@@ -1,4 +1,297 @@
 const { fit, wrap, cells, clean, palette: colors } = require("./screen");
+const social = require("./social");
+const hosting = require("./hosting");
+const activities = require("./activities");
+const Transfers = require("./transfers");
+
+function formatUnread({ total, mentions, dms }) {
+  if (!total) return "";
+  const parts = [];
+  const pub = total - dms;
+  if (pub > 0) parts.push(pub + " unread");
+  if (mentions > 0) parts.push(mentions + " @");
+  if (dms > 0) parts.push(dms + (dms === 1 ? " DM" : " DMs"));
+  return parts.join(" · ");
+}
+
+function actionBarInfo(app) {
+  const s = app.session;
+  if (!s) return null;
+  const now = Date.now();
+  if (s.callRequest?.incoming && s.callRequest.expires > now) {
+    const left = Math.max(1, Math.ceil((s.callRequest.expires - now) / 1000));
+    const peer = s.callRequest.peer;
+    return {
+      kind: "call",
+      text: "Call from " + clean(peer.name) + " (" + left + "s)",
+      tint: 5,
+      buttons: [
+        {
+          label: "[Accept]",
+          tint: 4,
+          action: () => {
+            try {
+              social.execute(
+                app,
+                "answer",
+                peer.key ? "#" + peer.key : peer.name,
+              );
+            } catch (err) {
+              app.error = clean(err.message);
+            }
+            app.paint();
+          },
+        },
+        {
+          label: "[Decline]",
+          tint: 6,
+          action: () => {
+            social.hangup(s, true);
+            app.paint();
+          },
+        },
+      ],
+    };
+  }
+  if (s.transfers?.offers?.size > 0) {
+    const entries = [...s.transfers.offers.entries()].filter(
+      ([, o]) => o.expires > now,
+    );
+    if (entries.length > 0) {
+      const [ticket, offer] = entries[0];
+      const extra =
+        entries.length > 1 ? " (+" + (entries.length - 1) + ")" : "";
+      return {
+        kind: "offer",
+        text:
+          "File from " +
+          clean(offer.peer?.name || "") +
+          ": " +
+          clean(offer.name) +
+          " (" +
+          Transfers.formatBytes(offer.size) +
+          ")" +
+          extra,
+        tint: 5,
+        buttons: [
+          {
+            label: "[Accept]",
+            tint: 4,
+            action: () => {
+              try {
+                s.transfers.decide(ticket, true);
+              } catch (err) {
+                app.error = clean(err.message);
+              }
+              app.paint();
+            },
+          },
+          {
+            label: "[Decline]",
+            tint: 6,
+            action: () => {
+              try {
+                s.transfers.decide(ticket, false);
+              } catch (err) {
+                app.error = clean(err.message);
+              }
+              app.paint();
+            },
+          },
+        ],
+      };
+    }
+  }
+  const prog = s.transfers?.progress;
+  if (prog) {
+    const barWidth = 8;
+    const filled = Math.round((prog.percent * barWidth) / 100);
+    const meter = "█".repeat(filled) + "░".repeat(barWidth - filled);
+    const label = prog.waiting
+      ? "Offering " +
+        clean(prog.name) +
+        " to " +
+        clean(prog.peer) +
+        " (" +
+        Transfers.formatBytes(prog.total) +
+        ")"
+      : (prog.direction === "download" ? "↓ " : "↑ ") +
+        meter +
+        " " +
+        prog.percent +
+        "% " +
+        clean(prog.name) +
+        " (" +
+        Transfers.formatBytes(prog.transferred) +
+        "/" +
+        Transfers.formatBytes(prog.total) +
+        ")";
+    return {
+      kind: "transfer",
+      text: label,
+      tint: 5,
+      buttons: [
+        {
+          label: "[Cancel]",
+          tint: 6,
+          action: () => {
+            try {
+              s.transfers.cancel();
+            } catch (err) {
+              app.error = clean(err.message);
+            }
+            app.paint();
+          },
+        },
+      ],
+    };
+  }
+  const h = s.room?.managed;
+  if (
+    h?.waiting?.size > 0 &&
+    ["owner", "admin"].includes(h.local?.role || (h.host ? "owner" : ""))
+  ) {
+    const n = h.waiting.size;
+    const openRequests = () => {
+      try {
+        hosting.execute(app, "requests", "");
+        if (app.mode === "speakers") app.mode = app.back;
+        if (app.compact && app.mode === "room") app.compact = false;
+      } catch (err) {
+        app.error = clean(err.message);
+      }
+      app.paint();
+    };
+    return {
+      kind: "requests",
+      text: n + (n === 1 ? " join request" : " join requests") + " · /requests",
+      tint: 5,
+      onRow: openRequests,
+      buttons: [
+        {
+          label: "[View]",
+          tint: 5,
+          action: openRequests,
+        },
+      ],
+    };
+  }
+  if (s.poll) {
+    let yes = 0;
+    for (const v of s.poll.votes.values()) if (v) yes++;
+    const no = s.poll.votes.size - yes;
+    return {
+      kind: "poll",
+      text: clean(s.poll.question) + " · Yes " + yes + " / No " + no,
+      tint: 5,
+      buttons: [
+        {
+          label: "[Yes]",
+          tint: 4,
+          action: () => {
+            try {
+              activities.execute(app, "vote", "yes");
+            } catch (err) {
+              app.error = clean(err.message);
+            }
+            app.paint();
+          },
+        },
+        {
+          label: "[No]",
+          tint: 6,
+          action: () => {
+            try {
+              activities.execute(app, "vote", "no");
+            } catch (err) {
+              app.error = clean(err.message);
+            }
+            app.paint();
+          },
+        },
+      ],
+    };
+  }
+  return null;
+}
+
+function drawActionBar(ui, bar, y, interactive) {
+  const { w, part, row } = ui;
+  const btnWidth =
+    bar.buttons.reduce(
+      (sum, b, idx) => sum + cells(b.label) + (idx ? 1 : 0),
+      0,
+    ) + 2;
+  const textWidth = Math.max(0, w - btnWidth);
+  const chunks = [part("  " + bar.text, textWidth, bar.tint, 1)];
+  if (interactive && bar.onRow && textWidth > 2) {
+    ui.click(y, 2, textWidth - 2, bar.onRow);
+  }
+  let x = textWidth;
+  bar.buttons.forEach((b, idx) => {
+    if (idx) {
+      chunks.push(part(" ", 1, 3, 1));
+      x += 1;
+    }
+    const bw = cells(b.label);
+    chunks.push(part(b.label, bw, b.tint, 1));
+    if (interactive) ui.click(y, x, bw, b.action);
+    x += bw;
+  });
+  chunks.push(part("  ", w - x, 3, 1));
+  row(y, ...chunks);
+}
+
+function buildRoster(s) {
+  const h = s.room?.managed;
+  if (!h?.local) {
+    return {
+      managed: false,
+      rows: s.people.map((m) => ({
+        kind: "member",
+        member: m,
+        sameChannel: true,
+      })),
+    };
+  }
+  const myChannel = h.local.channel;
+  const groups = new Map();
+  groups.set(myChannel, []);
+  for (const m of s.people) {
+    const ch = m.channel || h.members.get(m.key)?.channel || myChannel;
+    const role = m.role || h.members.get(m.key)?.role;
+    if (!groups.has(ch)) groups.set(ch, []);
+    groups.get(ch).push({ ...m, role, channel: ch });
+  }
+  const channels = [
+    myChannel,
+    ...[...groups.keys()].filter((ch) => ch !== myChannel).sort(),
+  ];
+  const rows = [];
+  for (const ch of channels) {
+    const list = groups.get(ch);
+    if (!list?.length) continue;
+    rows.push({ kind: "header", label: "# " + ch, current: ch === myChannel });
+    for (const m of list) {
+      rows.push({ kind: "member", member: m, sameChannel: ch === myChannel });
+    }
+  }
+  const missing = [];
+  for (const [key, meta] of h.members) {
+    if (key === s.room.publicKey || s.room.peers.has(key)) continue;
+    missing.push({
+      key,
+      name: h.links?.get(key)?.name || meta.name || "#" + key.slice(0, 8),
+      role: meta.role,
+      channel: meta.channel,
+    });
+  }
+  if (missing.length) {
+    rows.push({ kind: "header", label: "Missing", current: false });
+    for (const m of missing) rows.push({ kind: "missing", member: m });
+  }
+  return { managed: true, rows };
+}
 
 // Map a match back to the row containing its first letter, including
 // phrases that straddle a soft wrap or a long word.
@@ -120,7 +413,10 @@ function history(ui, app, width, height, spacious, current, top) {
       } else if (after > start + height) app.scroll = items.length - after;
     }
   }
-  if (!app.scroll) app.unread = 0;
+  if (!app.scroll) {
+    app.unread = 0;
+    app.seenSeq = s.history.at(-1)?.seq || app.seenSeq || 0;
+  }
   const end = items.length - (finding && focus >= 0 ? jump : app.scroll);
   const start = Math.max(0, end - height);
   const lines = items.slice(start, end);
@@ -203,42 +499,91 @@ function roomView(ui, app, bottom, status, title) {
   const finding = app.mode === "find";
   const browsing = app.mode === "messages";
   const palette = app.mode === "commands" || finding;
-  const side = wide ? Math.min(31, Math.floor(w * 0.31)) : w;
+  const roster = buildRoster(s);
+  app.rosterCount = roster.rows.length;
+  const side = wide
+    ? Math.min(
+        roster.managed ? 33 : 31,
+        Math.floor(w * (roster.managed ? 0.33 : 0.31)),
+      )
+    : w;
   const cw = wide ? w - side : w;
   const spacious = wide && ui.h >= 20;
-  const height = Math.max(0, bottom - 4);
+  const bar = !palette && bottom >= 7 ? actionBarInfo(app) : null;
+  const contentBottom = bar ? bottom - 1 : bottom;
+  const height = Math.max(0, contentBottom - 4);
   const count =
     wide || compact
       ? height
-      : Math.min(Math.floor((height + 1) / 2), s.people.length);
-  const start = Math.min(app.offset, Math.max(0, s.people.length - count));
+      : Math.min(Math.floor((height + 1) / 2), roster.rows.length);
+  const start = Math.min(app.offset, Math.max(0, roster.rows.length - count));
   const peopleX = wide ? cw : 0;
   const audio = ["Muted", "On"].includes(s.mic);
   const controls = app.mode === "room";
   const openLevels = (peerId) => {
-    const index = s.people.findIndex((p) => p.peerId === peerId);
-    if (index < 1) return;
-    app.volumeIndex = index - 1;
+    const index = app.mixPeers.findIndex((p) => p.peerId === peerId);
+    if (index < 0) return;
+    app.volumeIndex = index;
     app.back = app.mode;
     app.mode = "volume";
     app.paint();
   };
+  const missing = s.room?.managed?.local
+    ? Math.max(0, s.room.managed.members.size - s.people.length)
+    : 0;
+  const timerLabel = s.remaining ? activities.formatTimer(s.remaining) : "";
   const range =
-    s.people.length > count ? 1 + start + "-" + (start + count) + "/" : "";
+    roster.rows.length > count ? 1 + start + "-" + (start + count) + "/" : "";
   const heading =
     "  People  " +
     range +
     s.people.length +
-    (s.remaining ? "  ◷ " + s.remaining + "s" : "");
+    (missing > 0 ? "+" + missing : "") +
+    (timerLabel ? "  ◷ " + timerLabel : "");
   const edge = wide ? part("│", 1, 7) : "";
   const size = side - (wide ? 1 : 0);
+  const nameWithRole = (prefix, name, role, width, tint, roleTint, bg) => {
+    const badge =
+      role === "owner"
+        ? width >= 12
+          ? " [owner]"
+          : "·owner"
+        : role === "admin"
+          ? width >= 12
+            ? " [admin]"
+            : "·admin"
+          : "";
+    if (!badge) return part(prefix + name, width, tint, bg);
+    const bw = cells(badge);
+    const maxName = Math.max(1, width - bw);
+    const trimmed = fit(prefix + name, maxName).trimEnd();
+    const used = cells(trimmed);
+    return (
+      part(trimmed, used, tint, bg) + part(badge, width - used, roleTint, bg)
+    );
+  };
   const person = (i) => {
-    const m = s.people[start + i];
-    if (!m) return edge + part("", size);
-    if (!palette && audio && !m.isSelf) {
+    const entry = roster.rows[start + i];
+    if (!entry) return edge + part("", size);
+    if (entry.kind === "header") {
+      return edge + part("  " + entry.label, size, entry.current ? 5 : 3);
+    }
+    if (entry.kind === "missing") {
+      const m = entry.member;
+      const nameCol = Math.max(1, size - 13);
+      return (
+        edge +
+        part("   ·  ", 6, 3) +
+        nameWithRole("", m.name, m.role, nameCol, 3, 3, 0) +
+        part("no link", 7, 3)
+      );
+    }
+    const m = entry.member;
+    const same = entry.sameChannel;
+    if (!palette && audio && !m.isSelf && same) {
       ui.click(3 + i, peopleX, side, () => openLevels(m.peerId));
     }
-    const live = !m.isMuted && s.active.has(m.peerId);
+    const live = same && !m.isMuted && s.active.has(m.peerId);
     const volume = s.volumes.get(m.peerId) ?? 100;
     const label =
       m.listening === false
@@ -249,19 +594,37 @@ function roomView(ui, app, bottom, status, title) {
             ? "typing"
             : m.isMuted
               ? "muted"
-              : volume !== 100
+              : same && volume !== 100
                 ? volume + "%"
                 : live
                   ? "live"
                   : m.isSelf
                     ? "you"
                     : "";
-    const tint = m.isMuted ? 3 : live ? 4 : 3;
+    const tint = !same || m.isMuted ? 3 : live ? 4 : 3;
     const bg = live ? 1 : 0;
+    const pollActive = !!s.poll;
+    const vote = pollActive && m.key ? s.poll.votes.get(m.key) : undefined;
+    const pollPart = pollActive
+      ? part(
+          vote === true ? "✓ " : vote === false ? "✗ " : "? ",
+          2,
+          vote === true ? 4 : vote === false ? 6 : 3,
+          bg,
+        )
+      : "";
+    const nameCol = Math.max(1, size - 13 - (pollActive ? 2 : 0));
+    const prefix =
+      (app.profile?.data.friends[m.key] ? "★ " : "") +
+      (app.avatars && m.key
+        ? "◆●▲■◇○△□"[parseInt(m.key[0], 16) % 8] + " "
+        : "");
+    const nameTint = !same ? 3 : live ? 4 : m.isSelf ? 5 : 2;
     return (
       edge +
       part(
-        s.levels.get(m.peerId) || ((m.isSelf || live) && s.audio?.running)
+        same &&
+          (s.levels.get(m.peerId) || ((m.isSelf || live) && s.audio?.running))
           ? " " + s.meter(m.peerId, 4) + " "
           : live
             ? "  ▂▆▃ "
@@ -272,25 +635,22 @@ function roomView(ui, app, bottom, status, title) {
         tint,
         bg,
       ) +
-      part(
-        (app.profile?.data.friends[m.key] ? "★ " : "") +
-          (app.avatars && m.key
-            ? "◆●▲■◇○△□"[parseInt(m.key[0], 16) % 8] + " "
-            : "") +
-          m.name,
-        size - 13,
-        live ? 4 : m.isSelf ? 5 : 2,
+      pollPart +
+      nameWithRole(
+        prefix,
+        m.name,
+        m.role,
+        nameCol,
+        nameTint,
+        same ? 5 : 3,
         bg,
       ) +
       part(label, 7, tint, bg)
     );
   };
-  const missing = s.room?.managed?.local
-    ? s.room.managed.members.size - s.people.length
-    : 0;
   const signal =
-    (s.remaining
-      ? s.remaining + "s  "
+    (timerLabel
+      ? timerLabel + "  "
       : s.duration && w >= 50
         ? s.duration + "  "
         : "") +
@@ -321,6 +681,7 @@ function roomView(ui, app, bottom, status, title) {
   ui.links(0, left, tools, { "I Invite": "i", "Ctrl+F Find": "find" });
   if (bottom < 4) return;
   connectionLine(ui, app, !palette);
+  if (bar) drawActionBar(ui, bar, bottom - 2, !palette);
   const mic = s.warning
     ? "! Talking muted"
     : audio
@@ -369,7 +730,7 @@ function roomView(ui, app, bottom, status, title) {
         ? index + 1 + " / " + matches.length
         : "No matches";
     paired(bottom - 1, "Find in chat", count, 5, matches.length ? 4 : 3);
-    ui.wheel(2, bottom - 2, 0, w, ui.navigate);
+    ui.wheel(2, contentBottom - 2, 0, w, ui.navigate);
   }
   if (!palette && audio) {
     ui.click(bottom - 1, 2, cells(mic), () => {
@@ -393,33 +754,51 @@ function roomView(ui, app, bottom, status, title) {
   if (bottom < 6) return;
   if (!palette) {
     if (browsing) {
-      ui.wheel(2, bottom - 3, 0, cw, ui.navigate);
+      ui.wheel(2, contentBottom - 3, 0, cw, ui.navigate);
     } else if (!compact) {
-      ui.wheel(2, bottom - 3, 0, cw, (_x, delta) =>
+      ui.wheel(2, contentBottom - 3, 0, cw, (_x, delta) =>
         app.scrollChat(-delta * Math.min(3, app.chatHeight || 3)),
       );
     }
-    if (compact || s.people.length > count) {
+    if (compact || roster.rows.length > count) {
       ui.wheel(2, count + 1, peopleX, side, (_x, delta) => {
         app.offset = Math.max(
           0,
-          Math.min(app.offset + delta, s.people.length - count),
+          Math.min(app.offset + delta, roster.rows.length - count),
         );
         app.paint();
       });
     }
   }
   if (compact || !wide) {
-    row(2, part(heading, w, 3));
+    const unread = compact ? app.unreadCounts() : null;
+    const unreadText = unread ? formatUnread(unread) : "";
+    if (compact && unreadText) {
+      const badge = "  " + unreadText + "  ";
+      const bw = Math.min(w - 10, cells(badge));
+      row(
+        2,
+        part(heading, w - bw, 3),
+        part(badge, bw, unread.mentions || unread.dms ? 6 : 5),
+      );
+      if (!palette) {
+        ui.click(2, w - bw, bw, () => {
+          app.toggleCompact();
+          app.paint();
+        });
+      }
+    } else {
+      row(2, part(heading, w, 3));
+    }
     for (let i = 0; i < count; i++) row(3 + i, person(i));
     if (compact) {
       app.visibleMessage = null;
       return;
     }
   }
-  const small = !wide && bottom - count <= 6;
+  const small = !wide && contentBottom - count <= 6;
   const top = wide ? 2 : 3 + count - (small ? 1 : 0);
-  const chatHeight = bottom - 2 - top;
+  const chatHeight = contentBottom - 2 - top;
   if (chatHeight < 1) return;
   const messages = history(
     ui,
@@ -469,4 +848,4 @@ function roomView(ui, app, bottom, status, title) {
   }
 }
 
-module.exports = { roomView };
+module.exports = { roomView, actionBarInfo, drawActionBar, formatUnread };

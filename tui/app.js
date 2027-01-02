@@ -102,8 +102,37 @@ class App {
   }
   toggleCompact() {
     this.compact = !this.compact;
+    if (this.compact && !this.seenSeq) {
+      this.seenSeq = this.session?.history.at(-1)?.seq || 0;
+    }
     this.offset = 0;
     this.persist();
+  }
+  unreadCounts() {
+    const s = this.session;
+    if (!s) return { total: 0, mentions: 0, dms: 0 };
+    const seen = this.seenSeq || 0;
+    let total = 0,
+      mentions = 0,
+      dms = 0;
+    for (const m of s.history) {
+      if (!m.name || m.mine || (m.seq || 0) <= seen) continue;
+      total++;
+      if (m.mention) mentions++;
+      if (m.private) dms++;
+    }
+    return { total, mentions, dms };
+  }
+  get mixPeers() {
+    const s = this.session;
+    if (!s) return [];
+    const peers = s.people.slice(1);
+    const h = s.room?.managed;
+    if (!h?.local) return peers;
+    const channel = h.local.channel;
+    return peers.filter(
+      (m) => (m.channel || h.members.get(m.key)?.channel) === channel,
+    );
   }
   copyInvite() {
     const s = this.session;
@@ -191,6 +220,8 @@ class App {
     this.findText = "";
     this.findPick = this.jumpTo = null;
     this.unread = 0;
+    this.seenSeq = 0;
+    this.rosterCount = 0;
     this.mentionIndex = 0;
     this.hideMentions = false;
     delete this.cursor.draft;
@@ -460,11 +491,18 @@ class App {
       .filter(
         (ext) => !this.session || ext !== hosting || this.session.room?.managed,
       )
-      .flatMap((ext) =>
-        Object.entries(ext[this.session ? "room" : "lobby"] || {}).map(
-          ([name, label]) => [name, label, "", ext],
-        ),
-      );
+      .flatMap((ext) => {
+        const map =
+          this.session && ext === hosting
+            ? hosting.roomCommands(this.session)
+            : ext[this.session ? "room" : "lobby"] || {};
+        return Object.entries(map).map(([name, label]) => [
+          name,
+          label,
+          "",
+          ext,
+        ]);
+      });
   }
   get commands() {
     const items = [
@@ -980,7 +1018,7 @@ class App {
         }
       }
     } else if (this.mode === "volume" || this.mode === "radar") {
-      const peers = s.people.slice(1);
+      const peers = this.mixPeers;
       if (k === "escape" || k === "return") this.mode = this.back;
       if (k === "tab") this.mode = this.mode === "volume" ? "radar" : "volume";
       if (peers.length) {
@@ -1176,10 +1214,10 @@ class App {
       if (k === "return" || k === "tab" || k === " ") this.mode = "chat";
       if (k === "up") this.offset = Math.max(0, this.offset - 1);
       if (k === "down") {
-        this.offset = Math.min(
-          Math.max(0, s.people.length - 1),
-          this.offset + 1,
-        );
+        const total = s.people.length
+          ? Math.max(s.people.length, this.rosterCount || 0)
+          : 0;
+        this.offset = Math.min(Math.max(0, total - 1), this.offset + 1);
       }
       if (k === "end") this.scroll = 0;
       if (k === "pageup" || k === "pagedown") {
