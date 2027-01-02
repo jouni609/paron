@@ -147,6 +147,7 @@ const app = new App(
     vad: settings.vad,
     bitrate: settings.bitrate,
     talkKey: settings.talkKey,
+    hotkeyMode: settings.hotkeyMode,
     alerts: settings.alerts === true,
     avatars: settings.avatars === true,
   },

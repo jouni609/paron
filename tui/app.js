@@ -32,6 +32,11 @@ class App {
     this.talkKey = Hotkeys.choices.includes(options.talkKey)
       ? options.talkKey
       : 8;
+    this.hotkeyMode =
+      ["hotkeys", "ptt", "ptm"].includes(options.hotkeyMode) &&
+      (options.talkKey === undefined || this.talkKey === options.talkKey)
+        ? options.hotkeyMode
+        : "off";
     this.alerts = options.alerts === true;
     this.avatars = options.avatars === true;
     this.networkIndex = 0;
@@ -67,6 +72,7 @@ class App {
       vad: this.vad,
       bitrate: this.bitrate,
       talkKey: this.talkKey,
+      hotkeyMode: this.hotkeyMode,
       alerts: this.alerts,
       avatars: this.avatars,
       compact: this.compact,
@@ -386,7 +392,7 @@ class App {
     const s = this.session;
     const audio = ["Muted", "On"].includes(s.mic);
     return [
-      ...(!s.demo && s.audio ? [["audio", "Audio devices"]] : []),
+      ...(this.canChooseDevices ? [["audio", "Audio devices"]] : []),
       ...(!s.demo && s.room ? [["network", "Peer statistics"]] : []),
       ...(audio
         ? [
@@ -407,8 +413,8 @@ class App {
             [
               "alerts",
               this.alerts
-                ? "Disable join/leave sounds"
-                : "Enable join/leave sounds",
+                ? "Disable local audio alerts"
+                : "Enable local audio alerts",
             ],
             ...(!s.demo && s.audio?.running && process.platform === "win32"
               ? [
@@ -416,15 +422,15 @@ class App {
                     "ptt",
                     s.keys?.ptt
                       ? "Stop global PTT"
-                      : "Global F" + s.talkKey + " talk",
+                      : "Global " + s.holdKey + " talk",
                   ],
                   [
                     "ptm",
                     s.keys?.ptm
                       ? "Stop push to mute"
-                      : "Global F" + s.talkKey + " hold to mute",
+                      : "Global " + s.holdKey + " hold to mute",
                   ],
-                  ["pttkey", "Change hold key (F" + s.talkKey + ")"],
+                  ["pttkey", "Change hold key (" + s.holdKey + ")"],
                   ["hotkeys", s.keys ? "Disable hotkeys" : "Global F9/F10"],
                 ]
               : []),
@@ -517,11 +523,7 @@ class App {
     }
   }
   get canChooseDevices() {
-    return (
-      !this.options.demo &&
-      !this.options.textOnly &&
-      (!this.session || !!this.session.audio)
-    );
+    return !this.options.demo && !this.options.textOnly;
   }
   async commandKey(k) {
     const matches = this.commands;
@@ -588,26 +590,28 @@ class App {
         if (this.alerts && !this.session.deaf) this.session.audio?.notify(true);
         this.session.log(
           "",
-          "Join and leave sounds " + (this.alerts ? "on" : "off"),
+          "Local audio alerts " + (this.alerts ? "on" : "off"),
         );
         this.persist();
       } else if (selected === "pttkey") {
         this.session.stopKeys();
+        this.session.hotkeyMode = this.hotkeyMode = "off";
         const keys = Hotkeys.choices;
         this.session.talkKey = this.talkKey =
           keys[(keys.indexOf(this.talkKey) + 1) % keys.length];
         this.session.log(
           "",
-          "Hold key F" +
-            this.talkKey +
+          "Hold key " +
+            this.session.holdKey +
             " · /pttkey to cycle · /ptt or /ptm to enable",
         );
         this.persist();
-      } else if (selected === "ptm") this.session.toggleKeys("ptm");
-      else if (selected === "ptt") this.session.toggleKeys(true);
-      else if (selected === "hotkeys") {
-        if (this.session.keys) this.session.stopKeys();
-        else this.session.toggleKeys(false);
+      } else if (["ptt", "ptm", "hotkeys"].includes(selected)) {
+        const s = this.session;
+        if (selected === "hotkeys" && s.keys) s.stopKeys();
+        else s.toggleKeys(selected);
+        s.hotkeyMode = this.hotkeyMode = s.keys ? selected : "off";
+        this.persist();
       } else if (selected === "mute") this.session.mute();
       else if (selected === "sound") this.session.toggleSound();
       else if (selected === "theme") {
@@ -721,6 +725,7 @@ class App {
     s.host = host;
     s.stereo = !this.options.mono;
     s.talkKey = this.talkKey;
+    s.hotkeyMode = this.hotkeyMode;
     s.alerts = this.alerts;
     this.setting = 0;
     this.error = "";
@@ -827,7 +832,7 @@ class App {
       setup,
       onSave: () => {
         if (setup) close(true);
-        else if (!this.session) {
+        else {
           this.options.skipAudio = false;
           this.persist();
         }

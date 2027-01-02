@@ -58,6 +58,7 @@ test("profiles preview separate device pairs and only T selects a new default", 
   t.is(panel.slot, 1);
   t.absent(panel.selected[0]);
   panel.selected = [extra, output];
+  for (const key of ["n", "U", "S", "B", "return"]) panel.key(key);
   await panel.key("t");
   t.is(prefs.read().input.name, "USB");
   panel.key("p");
@@ -67,6 +68,9 @@ test("profiles preview separate device pairs and only T selects a new default", 
   await panel.key("t");
   t.is(prefs.read().slot, 0);
   t.is(prefs.read().profiles[1].input.name, "USB");
+  t.is(prefs.read().profiles[1].name, "USB");
+  panel.key("p");
+  t.is(panel.profileName, "USB");
 });
 
 test("muted level warning never sends audio and device recovery stays muted", async (t) => {
@@ -535,4 +539,37 @@ test("Windows WASAPI devices are prioritized in lists and default selection", (t
   t.ok(audio2.start());
   t.alike(fallback, [3, -1, 4, -1]);
   audio2.stop();
+});
+
+test("saved PTT waits for release on open and after switching devices", async (t) => {
+  const { input, output } = endpoints();
+  const s = new Session(false, {
+    devices: () => [input, output],
+    open: () => Object.assign(new EventEmitter(), { start() {}, quit() {} }),
+  });
+  s.room = {
+    setMute(muted) {
+      this.isMuted = muted;
+    },
+    leave() {},
+  };
+  s.status = "Joined";
+  s.people = [{}, { peerId: "peer" }];
+  let mask = 1;
+  const toggle = s.toggleKeys.bind(s);
+  s.toggleKeys = (mode) => toggle(mode, () => mask);
+  s.hotkeyMode = "ptt";
+  t.ok(s.openAudio({ input, output }));
+  for (let i = 0; i < 2; i++) {
+    if (i) await s.switchDevices({ input, output });
+    t.ok(s.keys.ptt && s.keys.waitForRelease);
+    s.keys.poll();
+    t.is(s.mic, "Muted");
+    mask = 0;
+    s.keys.poll();
+    mask = 1;
+    s.keys.poll();
+    t.is(s.mic, "On");
+  }
+  await s.close();
 });
