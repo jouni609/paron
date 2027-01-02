@@ -13,7 +13,14 @@ const {
 } = require("./screen");
 const { roomView } = require("./room-view");
 const { helpView } = require("./help");
-const { targets } = require("./mouse");
+const { settingsView } = require("./settings");
+const {
+  isSmall,
+  miniView,
+  bySpeech,
+  confirmText,
+  confirmLinks,
+} = require("./mini");
 
 const wordmark = [
   "██████▄   ▄████▄   ██████▄   ▄████▄   ██▄   ██",
@@ -24,10 +31,12 @@ const wordmark = [
 ];
 const icons = {
   new: "+",
+  host: "◇",
   favorites: "☆",
   audio: "∿",
   settings: "≡",
   name: "@",
+  help: "?",
 };
 const keys = {
   mute: "M",
@@ -153,7 +162,12 @@ function prompt(ui, app) {
   });
   border(h - 2 - reserved, false);
   if (active) caret(y + 1 + input.y, 5 + input.x);
-  if (browsing) {
+  if (app.confirm && mode === "room") {
+    const text = confirmText(app, w - 2);
+    full(h - 1, text, 6);
+    ui.links(h - 1, 2, text, confirmLinks);
+  } else if (app.notice) full(h - 1, app.notice, 4);
+  else if (browsing) {
     const text =
       w >= 58
         ? "↑↓  R Reply  Y Copy  Q Quote  + React  O Link  Esc Back"
@@ -206,6 +220,20 @@ function prompt(ui, app) {
       : app.focus
         ? "Enter Join   ↑↓ Menu"
         : "Enter Next   Tab Back";
+    if (publicName(app) && !selected) {
+      const text = [
+        "Public name · anyone with it can join · F2 for private room",
+        "Public name · F2 for private room",
+        "Public · F2 private",
+      ].find((line) => cells(line) + 16 <= w);
+      paired(h - 1, text, "Enter Join", 5);
+      ui.links(h - 1, 2, text, {
+        "F2 for private room": "f2",
+        "F2 private": "f2",
+      });
+      ui.click(h - 1, w - 12, 10, "return");
+      return y;
+    }
     paired(
       h - 1,
       !app.focus && w >= 60
@@ -308,6 +336,18 @@ function prompt(ui, app) {
   return y;
 }
 
+// Full codes and invites are hard to guess. Anything else typed in the lobby
+// names a room that anyone can enter.
+function publicName(app) {
+  const target = app.target.trim();
+  return (
+    !!app.focus &&
+    !!target &&
+    !/^paron:\/\//i.test(target) &&
+    !/^[a-f0-9]{64}$/i.test(target)
+  );
+}
+
 function mentions(ui, app, bottom) {
   const mention = app.mention;
   const { names, index } = mention;
@@ -404,7 +444,8 @@ function lobby(ui, app, bottom) {
   const welcome = app.mode === "welcome";
   const actions = app.lobbyActions;
   const span = Math.min(46, w - 4);
-  const spaced = bottom >= 21;
+  // Keep the logo when the list grows. Blank rows are the first to go.
+  const spaced = bottom >= actions.length * 2 + 10;
   const height = welcome
     ? 4
     : actions.length * (spaced ? 2 : 1) + (bottom >= 16 ? 2 : 0);
@@ -466,6 +507,9 @@ function panel(ui, app, status) {
   const { session: s, mode, theme } = app;
   const bottom = h - 1;
   const footer = (text, actions = {}) => {
+    if (app.error || app.notice) {
+      return full(bottom, app.error || app.notice, app.error ? 6 : 4);
+    }
     full(bottom, text, 3);
     ui.links(bottom, 2, text, {
       "Esc Back": "escape",
@@ -489,7 +533,7 @@ function panel(ui, app, status) {
     radar: "Stereo radar",
     network: "Network",
     stats: "Audio statistics",
-    help: "Keyboard shortcuts",
+    help: s ? "Keyboard shortcuts" : "Lobby help",
     invite: "Invite a friend",
   };
   const detail =
@@ -515,65 +559,21 @@ function panel(ui, app, status) {
     );
   };
   if (mode === "settings") {
-    const opts = [
-      ["Theme", theme],
-      ["Voice threshold", app.vad || "Always on"],
-      ["Opus bitrate", app.bitrate / 1000 + " kbps"],
-      app.canChooseDevices
-        ? ["Audio devices", s ? "Switch  ↗" : "Test / select"]
-        : [
-            "Colors",
-            ui.depth >= 24
-              ? "TrueColor"
-              : ui.depth >= 8
-                ? "256"
-                : ui.depth >= 4
-                  ? "16"
-                  : "Plain",
-          ],
-    ];
-    const step = h >= 16 ? 2 : 1;
-    opts.forEach(([a, b], i) => {
-      const y = 3 + i * step;
-      const adjustable = i < 3;
-      const value = adjustable ? "‹ " + b + " ›" : String(b);
-      option(y, i === app.setting, a, value);
-      if (!adjustable) {
-        if (app.canChooseDevices) ui.click(y, 0, w, "a");
-        return;
-      }
-      const arrow = w - 2 - cells(value);
-      ui.click(y, 0, w, (col) => {
-        app.setting = i;
-        if (col >= arrow - 1 && col <= arrow + 1) return app.key("left");
-        if (col >= w - 4) return app.key("right");
-        app.paint();
-      });
-    });
-    const hint = [
-      "Use ← and → to preview themes.",
-      "Lower to pick up softer voices. Zero sends continuously.",
-      "Higher quality uses more data for each listener.",
-      s
-        ? "Switch devices and mute the mic."
-        : "Select devices or compare a recording in PCM and Opus.",
-    ][app.setting];
-    wrap(hint, w - 4, true).forEach((line, i) =>
-      full(4 + step * 4 + i, line, 3),
-    );
-    footer(
-      app.setting === 3
-        ? "Enter Devices    Esc Save & back"
-        : "↑↓ Select    ←→ Adjust    Esc Save",
-      { "Enter Devices": "return", "Esc Save & back": "escape" },
-    );
+    settingsView(ui, app, footer);
   } else if (mode === "favorites") {
     const count = h - 6;
     const list = app.matchingFavorites;
     const start = Math.max(0, app.favoriteIndex - count + 1);
     const q = suffix(app.favoriteQuery, w - 6);
-    full(2, q ? "/ " + q : "Type to filter by room name", q ? 5 : 3);
-    if (q) ui.caret(2, 4 + cells(q));
+    if (app.renaming) {
+      const pos = app.cursor.renameText ?? Array.from(app.renameText).length;
+      const input = editor(app.renameText, pos, w - 13, 1);
+      full(2, "New name ❯ " + input.rows[0], 5);
+      ui.caret(2, 13 + input.x);
+    } else {
+      full(2, q ? "/ " + q : "Type to filter by room name", q ? 5 : 3);
+      if (q) ui.caret(2, 4 + cells(q));
+    }
     if (!app.favorites.length) {
       full(3, "No saved rooms yet");
       full(5, "Press F in a room to save it.", 3);
@@ -596,24 +596,30 @@ function panel(ui, app, status) {
               : "") + (active ? "Enter ↵" : ""),
       );
       ui.click(i + 4, 0, w, () => {
-        if (app.matchingFavorites[start + i] !== item) return;
+        if (app.renaming || app.matchingFavorites[start + i] !== item) return;
         app.favoriteIndex = start + i;
         return app.key("return");
       });
     });
+    const esc = app.favoriteQuery ? "Esc Clear" : "Esc Back";
     footer(
-      app.favoriteQuery
-        ? "Enter Join   Del Remove   Esc Clear"
-        : "Enter Join   Del Remove   Esc Back",
-      { "Enter Join": "return", "Del Remove": "delete" },
+      app.renaming
+        ? "Enter Save   Esc Cancel"
+        : w >= 50
+          ? "Enter Join   F2 Rename   Del Remove   " + esc
+          : "Enter Join  F2 Name  Del  " + esc,
+      {
+        "Enter Save": "return",
+        "Esc Cancel": "escape",
+        "Enter Join": "return",
+        "F2 Rename": "f2",
+        "F2 Name": "f2",
+        "Del Remove": "delete",
+        "Del ": "delete",
+      },
     );
   } else if (mode === "speakers") {
-    const peers = s.people
-      .slice()
-      .sort(
-        (a, b) =>
-          Number(s.active.has(b.peerId)) - Number(s.active.has(a.peerId)),
-      );
+    const peers = bySpeech(s);
     const count = h - 6;
     const offset = Math.min(
       app.speakerOffset || 0,
@@ -746,7 +752,8 @@ function panel(ui, app, status) {
         ["Voice out", peer.transport],
         ["Repaired in", peer.recovered ?? "--"],
       ].forEach(([a, b], i) => paired(4 + i, a, String(b), 3, 2));
-      if (peer.target === null) full(10, "Legacy peer", 3);
+      // Row 3 is free at every size. The metrics fill the minimum window.
+      if (peer.target === null) full(3, "Legacy peer", 3);
       if (h >= 16 && peer.trend?.length) {
         const graph = (index, step) =>
           peer.trend
@@ -766,6 +773,8 @@ function panel(ui, app, status) {
   } else if (mode === "stats") {
     const stats = s.audio?.getStats();
     if (stats) {
+      // Nine rows only fit above the rule at 38 x 13 from the first line.
+      const top = h >= 14 ? 3 : 2;
       [
         ["Device backend", stats.backend],
         ["Mix / VAD", stats.dsp],
@@ -777,7 +786,7 @@ function panel(ui, app, status) {
         ["Output skips", stats.outputSkips],
         ["Invalid packets", stats.invalidPackets],
       ].forEach(([a, b], i) =>
-        paired(3 + i, a, String(b), 3, i >= 4 && b ? 6 : 2),
+        paired(top + i, a, String(b), 3, i >= 4 && b ? 6 : 2),
       );
     } else full(4, "Audio unavailable", 3);
     footer(s.room ? "Tab Network    Esc Back" : "Esc Back", {
@@ -797,67 +806,7 @@ function render(app, cols, rows, depth = 24) {
           ? "Reconnecting"
           : s.room?.managed?.status || "Waiting for peers"
       : s?.status || (app.options.demo ? "Demo" : "Lobby");
-  if (cols < 38 || rows < 13) {
-    const w = cols - 1,
-      h = rows,
-      p = palette(theme, depth),
-      lines = Array(rows).fill("");
-    if (s && mode === "room" && w >= 31 && h >= 7) {
-      const { click, wheel, links, navigate } = targets(lines, app, 0, 0, w);
-      wheel(1, h - 4, 0, w, navigate);
-      if (["Muted", "On"].includes(s.mic)) {
-        click(h - 3, 0, 4 + s.micLabel.length, "m");
-        click(h - 3, 7 + s.micLabel.length, 9, "d");
-        if (!s.keys) {
-          links(h - 2, 0, "M Mic   D Sound", { "M Mic": "m", "D Sound": "d" });
-        }
-      }
-      links(h - 1, 0, "Esc Leave   Q Quit", {
-        "Esc Leave": "escape",
-        "Q Quit": "q",
-      });
-      const count = h - 4;
-      const start = Math.min(app.offset, Math.max(0, s.people.length - count));
-      const line = (i, t, color = 2) => {
-        lines[i] = p(0, true) + p(color) + fit(t, w);
-      };
-      line(0, fit(s.title, w - 15) + fit(status, 15), 5);
-      s.people.slice(start, start + count).forEach((m, i) => {
-        const talking = !m.isMuted && s.active.has(m.peerId);
-        line(
-          i + 1,
-          fit((m.isSelf ? "> " : "  ") + m.name, w - 6) +
-            (m.isMuted ? "mute" : talking ? "talk" : ""),
-          talking ? 4 : 2,
-        );
-      });
-      line(
-        h - 3,
-        s.warning
-          ? "! Talking while muted"
-          : "Mic " +
-              s.micLabel +
-              "   Sound " +
-              (s.deaf || !["On", "Muted"].includes(s.mic) ? "Off" : "On"),
-        4,
-      );
-      line(
-        h - 2,
-        s.keys?.ptt
-          ? "PTT F" + s.talkKey + "   F9 Lock   F10 Sound"
-          : s.keys?.ptm
-            ? "Hold F" + s.talkKey + " to mute"
-            : s.keys
-              ? "Global F9 Mic   F10 Sound"
-              : "M Mic   D Sound",
-        3,
-      );
-      line(h - 1, "Esc Leave   Q Quit   38x13 Full", 3);
-      return lines;
-    }
-    lines[0] = "Resize to 38 x 13 or Q to quit".slice(0, Math.max(0, w));
-    return lines;
-  }
+  if (isSmall(cols, rows)) return miniView(app, cols, rows, depth, status);
 
   const main = [
     "lobby",
@@ -874,7 +823,7 @@ function render(app, cols, rows, depth = 24) {
     theme,
     depth,
     main ? (s ? 112 : 78) : 70,
-    main ? (s ? Infinity : mode === "welcome" ? 20 : 27) : 18,
+    main ? (s ? Infinity : mode === "welcome" ? 20 : 28) : 18,
     app,
   );
   if (!main) panel(ui, app, status);

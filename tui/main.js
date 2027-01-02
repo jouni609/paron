@@ -5,6 +5,7 @@ const { parseArgs } = require("node:util");
 const { listen, diff } = require("./terminal");
 const { highlight } = require("./screen");
 const { render } = require("./view");
+const { miniKey } = require("./mini");
 const App = require("./app");
 const { randomUUID } = require("node:crypto");
 if (process.argv.length === 3 && process.argv[2] === "--self-test") {
@@ -149,6 +150,7 @@ const app = new App(
     talkKey: settings.talkKey,
     alerts: settings.alerts === true,
     avatars: settings.avatars === true,
+    keepTyping: settings.keepTyping === true,
   },
   paint,
   quit,
@@ -172,17 +174,7 @@ if (!input.isTTY || !output.isTTY) {
         schedule();
       }
       if (output.columns < 38 || output.rows < (app.picker ? 14 : 13)) {
-        if (
-          app.mode === "room" &&
-          output.columns >= 32 &&
-          output.rows >= 7 &&
-          ["m", "d", "escape", "up", "down"].includes(String(k).toLowerCase())
-        ) {
-          return app.key(k);
-        }
-        if (app.picker && k === "escape") return app.key(k);
-        if (["q", "Q", "interrupt"].includes(k)) quit();
-        return;
+        return miniKey(app, k, output.columns, output.rows);
       }
       app.key(k);
     },
@@ -206,8 +198,7 @@ if (!input.isTTY || !output.isTTY) {
       mouse: app.options.mouse,
       mouseChanged(enabled) {
         pointer = null;
-        app.options.mouse = enabled;
-        paint();
+        app.mouseChanged(enabled);
       },
     },
   );

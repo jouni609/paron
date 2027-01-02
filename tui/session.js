@@ -4,6 +4,7 @@ const Hotkeys = require("./hotkeys");
 const social = require("./social");
 const activities = require("./activities");
 const Transfers = require("./transfers");
+const { gauge } = require("./screen");
 
 class Session extends EventEmitter {
   constructor(demo, backend) {
@@ -26,6 +27,7 @@ class Session extends EventEmitter {
     this.alerts = false;
     this.levels = new Map();
     this.peaks = new Map();
+    this.input = 0;
     this.warningUntil = 0;
     this.started = null;
     this.bitrate = 48000;
@@ -83,8 +85,14 @@ class Session extends EventEmitter {
     const warning = this.warningUntil > now;
     if (this.warning !== warning) dirty = true;
     this.warning = warning;
+    // Settings draw a finer microphone meter than the participant list.
+    const input = (audio?.running && this.peaks.get(this.room?.peerId)) || 0;
+    const moved = gauge(input, 36) !== gauge(this.input, 36);
+    const opened = input >= this.vad !== this.input >= this.vad;
+    this.input = input;
     this.peaks.clear();
     if (dirty) this.changed();
+    else if (moved || opened) this.emit("input");
   }
   meter(id, width) {
     const level =

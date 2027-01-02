@@ -71,6 +71,7 @@ function listen(input, output, key, resize, options = {}) {
     if (
       [
         "tab",
+        "f1",
         "f2",
         "f3",
         "f4",

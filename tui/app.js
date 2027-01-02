@@ -1,13 +1,13 @@
 const commands = require("./commands");
 const { Session, randomRoom } = require("./session");
 const { clean, names, filterText } = require("./screen");
-const rates = [24000, 48000, 96000];
 const { parseTarget, invite, managedTarget } = require("../lib/invite");
 const { helpKey } = require("./help");
 const Hotkeys = require("./hotkeys");
 const social = require("./social");
 const hosting = require("./hosting");
 const activities = require("./activities");
+const { settingsKey, rates } = require("./settings");
 const extensions = [social, hosting, activities];
 
 class App {
@@ -34,10 +34,13 @@ class App {
       : 8;
     this.alerts = options.alerts === true;
     this.avatars = options.avatars === true;
+    this.typingDefault = options.keepTyping === true;
     this.networkIndex = 0;
+    this.speakerOffset = 0;
     this.compact = !!options.compact;
     this.favoriteIndex = 0;
     this.favoriteQuery = "";
+    this.renaming = null;
     this.favorites = Array.isArray(options.favorites)
       ? options.favorites
           .filter(
@@ -56,6 +59,7 @@ class App {
         : 150;
     this.offset = this.scroll = this.setting = 0;
     this.cursor = {};
+    this.error = this.notice = "";
     this.resetComposer();
   }
   persist() {
@@ -69,6 +73,7 @@ class App {
       talkKey: this.talkKey,
       alerts: this.alerts,
       avatars: this.avatars,
+      keepTyping: this.typingDefault,
       compact: this.compact,
       favorites: this.favorites,
     });
@@ -80,6 +85,12 @@ class App {
       return s.log("", "Hosted rooms use temporary invites · use /host");
     }
     const index = this.favorites.findIndex((item) => item.code === s.code);
+    if (index < 0 && s.room?.managed) {
+      return s.log(
+        "",
+        "Not saved · hosted invites expire. Ask the host for a new link.",
+      );
+    }
     if (index >= 0) this.favorites.splice(index, 1);
     else {
       if (this.favorites.length >= 32) {
@@ -88,7 +99,6 @@ class App {
       this.favorites.push({
         code: s.code,
         name: s.title,
-        link: s.room?.managed?.link,
         lastCount: s.people.length,
       });
     }
@@ -99,6 +109,72 @@ class App {
     const max = Math.max(0, (this.chatLines || 0) - (this.chatHeight || 0));
     this.scroll = Math.max(0, Math.min(max, this.scroll + lines));
     this.paint();
+  }
+  notify(text, ms = 5000) {
+    clearTimeout(this.noticeTimer);
+    this.notice = text;
+    this.noticeTimer = setTimeout(() => {
+      if (this.notice !== text) return;
+      this.notice = "";
+      this.paint();
+    }, ms);
+    this.noticeTimer.unref?.();
+    this.paint();
+  }
+  mouseChanged(enabled) {
+    this.options.mouse = enabled;
+    this.notify(
+      enabled
+        ? "Mouse on · F6 to select text"
+        : "Mouse off · terminal selects text",
+    );
+  }
+  setAlerts(enabled) {
+    this.alerts = enabled;
+    const s = this.session;
+    if (s) {
+      s.alerts = enabled;
+      if (enabled && !s.deaf) s.audio?.notify?.(true);
+    }
+    this.persist();
+  }
+  // Leaving alone is quick. Ask first when it would end a call.
+  requestLeave() {
+    const s = this.session;
+    if (s.canSend || s.people.length > 1 || s.room?.managed?.host) {
+      this.confirm = "leave";
+      return this.paint();
+    }
+    return this.leave();
+  }
+  openHelp() {
+    this.back = this.mode;
+    this.mode = "help";
+    this.helpQuery = "";
+    this.helpIndex = 0;
+    this.helpExpanded = false;
+    this.paint();
+  }
+  renameKey(k) {
+    const { item } = this.renaming;
+    if (k === "escape") this.renaming = null;
+    else if (k === "return") {
+      const name = clean(this.renameText).trim();
+      if (!name) {
+        this.error = "Enter a room name";
+        return;
+      }
+      const previous = item.name;
+      item.name = name;
+      if (this.persist() === false) {
+        item.name = previous;
+        return;
+      }
+      this.renaming = null;
+      // The new name may not match the filter that found the room.
+      this.favoriteQuery = "";
+      this.favoriteIndex = this.favorites.indexOf(item);
+    } else this.edit("renameText", k, 48);
   }
   toggleCompact() {
     this.compact = !this.compact;
@@ -175,7 +251,7 @@ class App {
     attempt(0);
   }
   resetComposer() {
-    this.reviewDraft = null;
+    this.reviewDraft = this.confirm = null;
     this.stashed = null;
     this.selectedMessage = this.visibleMessage = null;
     this.linkPreview = null;
@@ -187,7 +263,7 @@ class App {
     this.savedDraft = this.draft = this.query = "";
     this.back = "room";
     this.historyTail = null;
-    this.keepTyping = false;
+    this.keepTyping = this.typingDefault;
     this.findText = "";
     this.findPick = this.jumpTo = null;
     this.unread = 0;
@@ -314,12 +390,14 @@ class App {
   get lobbyActions() {
     return [
       ["new", "Create a room", "F2"],
+      ...(this.options.demo ? [] : [["host", "Host moderated room", "/host"]]),
       ["favorites", "Favorites", "F4"],
       ...(this.canChooseDevices
         ? [["audio", "Audio devices & test", "F5"]]
         : []),
       ["settings", "Settings", "F3"],
       ["name", "Change display name", "Tab"],
+      ["help", "Keys and commands", "F1"],
     ];
   }
   get matchingFavorites() {
@@ -364,11 +442,17 @@ class App {
     this.lobbyIndex = -1;
     if (action === "name") {
       this.focus = 0;
-    } else if (action === "new") {
+    } else if (action === "help") {
+      return this.openHelp();
+    } else if (action === "new" || action === "host") {
       if (!this.name.trim()) {
         this.focus = 0;
         this.error = "Enter a display name";
       } else {
+        if (action === "host") {
+          delete this.cursor.target;
+          return hosting.execute(this, "host");
+        }
         this.target = randomRoom();
         delete this.cursor.target;
         return this.join();
@@ -461,9 +545,10 @@ class App {
         (ext) => !this.session || ext !== hosting || this.session.room?.managed,
       )
       .flatMap((ext) =>
-        Object.entries(ext[this.session ? "room" : "lobby"] || {}).map(
-          ([name, label]) => [name, label, "", ext],
-        ),
+        Object.entries(ext[this.session ? "room" : "lobby"] || {})
+          // The lobby menu already lists /host.
+          .filter(([name]) => this.session || name !== "host")
+          .map(([name, label]) => [name, label, "", ext]),
       );
   }
   get commands() {
@@ -584,13 +669,11 @@ class App {
       else if (selected === "compact") this.toggleCompact();
       else if (selected === "mixer") this.mode = "volume";
       else if (selected === "alerts") {
-        this.session.alerts = this.alerts = !this.alerts;
-        if (this.alerts && !this.session.deaf) this.session.audio?.notify(true);
+        this.setAlerts(!this.alerts);
         this.session.log(
           "",
           "Join and leave sounds " + (this.alerts ? "on" : "off"),
         );
-        this.persist();
       } else if (selected === "pttkey") {
         this.session.stopKeys();
         const keys = Hotkeys.choices;
@@ -672,6 +755,10 @@ class App {
       s.off("network", this.onNetwork);
       this.onNetwork = null;
     }
+    if (this.onInput) {
+      s.off("input", this.onInput);
+      this.onInput = null;
+    }
     this.session = null;
     this.mode = "lobby";
     this.target = this.draft = this.error = "";
@@ -725,6 +812,7 @@ class App {
     this.setting = 0;
     this.error = "";
     this.networkIndex = 0;
+    this.speakerOffset = 0;
     s.vad = this.vad;
     s.bitrate = this.bitrate;
     this.volumeIndex = 0;
@@ -747,6 +835,12 @@ class App {
       }
     };
     s.on("network", this.onNetwork);
+    this.onInput = () => {
+      if (this.session === s && !this.picker && this.mode === "settings") {
+        this.paint();
+      }
+    };
+    s.on("input", this.onInput);
     this.mode = "room";
     try {
       if (this.closing) {
@@ -848,6 +942,9 @@ class App {
       if (k === "interrupt") return this.quit();
       return this.picker.key(k);
     }
+    const confirm = this.mode === "room" && this.confirm;
+    this.confirm = null;
+    this.notice = "";
     if (this.mode === "help" && k !== "interrupt") {
       helpKey(this, k);
       return this.paint();
@@ -876,19 +973,23 @@ class App {
         this.mode !== "find" &&
         this.mode !== "welcome" &&
         this.mode !== "chat" &&
-        this.mode !== "lobby"
+        this.mode !== "lobby" &&
+        !this.renaming
       ) {
         return;
       }
       const field =
         this.mode === "find"
           ? "findText"
-          : s
-            ? "draft"
-            : this.focus
-              ? "target"
-              : "name";
-      const limit = this.mode === "find" ? 80 : s ? 512 : this.focus ? 128 : 24;
+          : this.renaming
+            ? "renameText"
+            : s
+              ? "draft"
+              : this.focus
+                ? "target"
+                : "name";
+      const limit =
+        { findText: 80, renameText: 48, draft: 512, target: 128 }[field] || 24;
       const chars = Array.from(this[field]);
       const pos = this.cursor[field] ?? chars.length;
       const insert = Array.from(text);
@@ -907,6 +1008,23 @@ class App {
     const cmd = k.toLowerCase();
     if (this.mode !== "invite") this.copyNotice = "";
     if (k === "interrupt") return this.quit();
+    if (confirm) {
+      if (cmd === "y" || cmd === (confirm === "leave" ? "escape" : "q")) {
+        return confirm === "leave" ? this.leave() : this.quit();
+      }
+      if (cmd === "escape" || cmd === "n") return this.paint();
+    }
+    if (this.renaming) {
+      this.renameKey(k);
+      return this.paint();
+    }
+    if (
+      (k === "f1" && ["lobby", "room", "chat"].includes(this.mode)) ||
+      (k === "?" && this.mode === "lobby" && this.focus && !this.target)
+    ) {
+      this.lobbyIndex = -1;
+      return this.openHelp();
+    }
 
     if (
       k === "f5" &&
@@ -1000,44 +1118,8 @@ class App {
         }
       }
     } else if (this.mode === "settings") {
-      if (
-        this.canChooseDevices &&
-        (cmd === "a" || (k === "return" && this.setting === 3))
-      ) {
-        return this.openDevices();
-      }
-      if (k === "escape" || k === "return") {
-        this.mode = s ? this.back : "lobby";
-        this.persist();
-      }
-      if (k === "up" || k === "down") {
-        const total = this.canChooseDevices ? 4 : 3;
-        this.setting = (this.setting + total + (k === "up" ? -1 : 1)) % total;
-      }
-      if (k === "left" || k === "right") {
-        const d = k === "left" ? -1 : 1;
-        if (this.setting === 0) {
-          this.theme =
-            names[
-              (names.indexOf(this.theme) + d + names.length) % names.length
-            ];
-        } else if (this.setting === 2) {
-          this.bitrate =
-            rates[
-              (rates.indexOf(this.bitrate) + d + rates.length) % rates.length
-            ];
-          if (s) {
-            s.bitrate = this.bitrate;
-            s.audio?.codec?.encoder.setBitrate(this.bitrate);
-          }
-        } else if (this.setting === 1) {
-          this.vad = Math.min(500, Math.max(0, this.vad + 10 * d));
-          if (s) {
-            s.vad = this.vad;
-            if (!s.keys?.ptt) s.audio?.setVAD(this.vad);
-          }
-        }
-      }
+      const result = settingsKey(this, k);
+      if (this.picker) return result;
     } else if (this.mode === "favorites") {
       const list = this.matchingFavorites;
       const n = list.length;
@@ -1062,6 +1144,11 @@ class App {
         );
         this.favoriteIndex = Math.max(0, Math.min(this.favoriteIndex, n - 2));
         this.persist();
+      } else if (n && k === "f2") {
+        const item = list[this.favoriteIndex];
+        this.renaming = { item };
+        this.renameText = item.name;
+        delete this.cursor.renameText;
       } else if (n && k === "return") {
         this.stopCounts?.();
         this.target =
@@ -1080,7 +1167,8 @@ class App {
       if (k === "escape") {
         if (this.lobbyIndex !== -1) this.lobbyIndex = -1;
         else if (!this.focus) this.focus = 1;
-        else return this.quit();
+        else if (this.target) this.edit("target", "clear");
+        else this.notice = "Press Ctrl+C to quit Paron";
       } else if (k === "tab") {
         this.lobbyIndex = -1;
         this.focus = 1 - this.focus;
@@ -1161,8 +1249,8 @@ class App {
       if (k === "escape" || k === "return") this.mode = this.back;
     } else {
       this.back = "room";
-      if (cmd === "q") return this.quit();
-      if (k === "escape") return this.leave();
+      if (cmd === "q") this.confirm = "quit";
+      if (k === "escape") return this.requestLeave();
       if (cmd === "s") this.mode = "settings";
       if (cmd === "i") this.mode = "invite";
       if (cmd === "?") this.mode = "help";

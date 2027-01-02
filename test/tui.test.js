@@ -128,6 +128,8 @@ test("edit inside a draft and leave without carrying it to another room", async 
     a.key(k);
   }
   t.is(previous.history.at(-1).text, "bc!");
+  a.key("escape");
+  t.absent(previous.closed);
   await a.key("escape");
   t.ok(previous.closed);
   t.is(a.mode, "lobby");
@@ -213,6 +215,7 @@ test("history restores unsent text and is confined to the current room", async (
   t.is(a.draft, "1");
   a.key("down");
   t.is(a.draft, "2");
+  a.key("escape");
   a.key("escape");
   await a.key("escape");
   t.is(a.sent.length, 0);

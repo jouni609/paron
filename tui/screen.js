@@ -140,6 +140,12 @@ function cells(value) {
   if (ASCII_PRINTABLE.test(text)) return text.length;
   return Array.from(text).reduce((sum, c) => sum + width(c), 0);
 }
+// Microphone levels on a logarithmic scale from 10 to 10000 RMS. The voice
+// threshold uses the same scale, so its mark lines up with the level.
+function gauge(rms, n) {
+  if (!(rms > 10)) return 0;
+  return Math.min(n, Math.round((n * Math.log10(rms / 10)) / 3));
+}
 function filterText(value, key) {
   const chars = Array.from(value);
   if (key === "clear" || key === "escape") return "";
@@ -310,4 +316,5 @@ module.exports = {
   names,
   filterText,
   suffix,
+  gauge,
 };
