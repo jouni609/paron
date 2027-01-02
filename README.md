@@ -22,12 +22,12 @@ Subsequent launches open the lobby. Type directly into the prompt, use the arrow
 
 | Control              | Action                                                                       |
 | -------------------- | ---------------------------------------------------------------------------- |
-| Enter / Esc          | Compose or send / close a panel or leave a room                              |
+| Enter / Esc          | Compose or send / close a panel or leave. Asks first during a call           |
 | Ctrl+F or /find      | Search chat by message or name. Enter jumps to a result                      |
 | B or click a message | Select a message with ↑/↓. Y copies it. Esc goes back                        |
 | R or /reply          | Start a public @reply to the selected or latest other sender                 |
 | Ctrl+S or /stash     | Set a draft aside until the next send, or restore it in an empty editor      |
-| ? or /help           | Search keys and actions. Enter shows details                                 |
+| ? or /help           | Search keys and actions. F1 also works in the lobby                          |
 | Ctrl+T or /chat      | Toggle continuous typing after sending                                       |
 | @ then Tab           | Insert a participant’s name in a draft                                       |
 | PgUp / PgDn / End    | Read history or jump to the latest messages                                  |
@@ -40,8 +40,8 @@ Subsequent launches open the lobby. Type directly into the prompt, use the arrow
 | /hotkeys             | Toggle global F9 mic and F10 sound controls                                  |
 | /audio               | Switch devices during a call. P cycles profiles and T applies                |
 | /stats and /network  | Audio and peer statistics                                                    |
-| F / F4               | Save a room / open favorites in the lobby                                    |
-| C / S                | Compact mode / settings                                                      |
+| F / F4               | Save a room / open favorites in the lobby. F2 renames                        |
+| C / S                | Compact mode / settings with a live mic meter                                |
 | Ctrl+C               | Quit                                                                         |
 
 In a connected room, click the RTT line to inspect each peer. It shows the highest available round trip and, for voice, the configured Opus bitrate and outgoing route as space permits.

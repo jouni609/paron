@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Ask before Q or Esc ends an active call or pauses a hosted room. Esc in the lobby clears the field and no longer quits.
+- Show a live microphone meter with the voice threshold in Settings. Add alerts, continuous typing, avatars, persistent identity and local history there.
+- Add lobby help with F1 or ?, a menu entry for hosted rooms, a warning for public room names and neutral status messages.
+- Rename favorites with F2. Keep expiring hosted invites out of favorites.
+- Fix overlapping rows in `/network` and `/stats`. Show `/speakers` down to 32 by 7 and report F6 mouse changes.
 - Require an explicit peer key for ambiguous DM and file recipients. Keep unknown slash commands in the editor. Use `//` to send a literal leading slash.
 - Save public history only for the periods when it is enabled. Keep private messages out of the archive.
 - Protect unrelated files and active Windows builds during cache cleanup. Separate development packages from releases and verify versioned documentation before packaging a release.
