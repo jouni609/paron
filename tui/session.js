@@ -5,6 +5,20 @@ const social = require("./social");
 const activities = require("./activities");
 const Transfers = require("./transfers");
 
+const MAX_CHAT = 160;
+const MAX_NOTICES = 60;
+
+function hasMention(text, name) {
+  const who = String(name || "").trim();
+  if (!who) return false;
+  const escaped = who.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(
+    "(?:^|[^\\p{L}\\p{N}_])@" + escaped + "(?=$|[^\\p{L}\\p{N}_])",
+    "iu",
+  );
+  return re.test(String(text || ""));
+}
+
 class Session extends EventEmitter {
   constructor(demo, backend) {
     super();
@@ -30,6 +44,7 @@ class Session extends EventEmitter {
     this.started = null;
     this.bitrate = 48000;
     this.code = "";
+    this.whisperers = new Set();
   }
   changed() {
     if (!this.closed) this.emit("change");
@@ -92,6 +107,25 @@ class Session extends EventEmitter {
     const filled = Math.ceil((level * width) / 12);
     return "▰".repeat(filled) + "·".repeat(width - filled);
   }
+  trimHistory() {
+    let chats = 0;
+    let notices = 0;
+    for (const m of this.history) {
+      if (m.name) chats++;
+      else notices++;
+    }
+    while (chats > MAX_CHAT) {
+      const first = this.history.shift();
+      if (first.name) chats--;
+      else notices--;
+    }
+    while (notices > MAX_NOTICES) {
+      const index = this.history.findIndex((m) => !m.name);
+      if (index < 0) break;
+      this.history.splice(index, 1);
+      notices--;
+    }
+  }
   log(name, text, mine = false, details = {}) {
     const time = new Date().toTimeString().slice(0, 5);
     const message = {
@@ -102,7 +136,7 @@ class Session extends EventEmitter {
       time,
     };
     this.history.push(message);
-    if (this.history.length > 160) this.history.shift();
+    this.trimHistory();
     this.profile?.queue(this, message);
     this.changed();
   }
@@ -207,6 +241,11 @@ class Session extends EventEmitter {
         social.hangup(this, true);
         this.log("", peerName + " switched voice channel");
       }
+      if (h.local && this.whisperers.size) {
+        for (const p of [...this.whisperers]) {
+          if (!h.sameChannel(p)) this.whisperers.delete(p);
+        }
+      }
       if (this.audio) {
         for (const p of room.peers.values()) {
           if (!h.sameChannel(p) && this.audio.mixer.inputs.has(p.peerId)) {
@@ -282,8 +321,10 @@ class Session extends EventEmitter {
       }
     });
     room.on("chat", (m) => {
-      const mention = m.text.toLowerCase().includes("@" + name.toLowerCase());
-      if (mention) this.log("", m.name + " mentioned you · /mentions");
+      const mention = hasMention(m.text, name);
+      if (mention && !this.isChatVisible?.()) {
+        this.log("", m.name + " mentioned you · /mentions");
+      }
       this.log(m.name, m.text, false, { id: m.id, key: m.key, mention });
     });
     room.on("network", () => this.emit("network"));
@@ -317,10 +358,8 @@ class Session extends EventEmitter {
     refresh();
     if (this.profile) {
       try {
-        this.history = [
-          ...this.profile.restore(this.code),
-          ...this.history,
-        ].slice(-160);
+        this.history = [...this.profile.restore(this.code), ...this.history];
+        this.trimHistory();
       } catch {
         this.log("", "Local history unavailable");
       }
@@ -609,6 +648,13 @@ class Session extends EventEmitter {
   }
   async close() {
     if (this.closed) return;
+    if (this.room?.voiceTarget && !this.privateCall) {
+      this.room.action?.(
+        { kind: "whisper", active: false },
+        this.room.voiceTarget,
+      );
+    }
+    this.whisperers.clear();
     clearInterval(this.meterTimer);
     clearTimeout(this.retryTimer);
     this.stopKeys();
@@ -628,4 +674,4 @@ class Session extends EventEmitter {
 function randomRoom() {
   return crypto.randomBytes(32).toString("hex");
 }
-module.exports = { Session, randomRoom };
+module.exports = { Session, randomRoom, hasMention };

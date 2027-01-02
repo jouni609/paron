@@ -232,3 +232,236 @@ test("cancelled call request cannot force-mute or reset audio and spaces in name
     true,
   );
 });
+
+test("whisper notifies recipient on start, hangup, close and peer disconnect", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paron-whisper-"));
+  const local = await net(2);
+  const code = randomRoom();
+  const backend = {
+    open: () =>
+      Object.assign(new EventEmitter(), {
+        start() {},
+        quit() {},
+        write() {
+          return true;
+        },
+      }),
+  };
+  const a = new Session(false, backend);
+  const b = new Session(false, backend);
+  t.teardown(async () => {
+    await Promise.all([a.close(), b.close()]);
+    await local.destroy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await a.start("Aino", code, true, local.bootstrap);
+  await b.start("Berti", code, true, local.bootstrap);
+  await until(() => a.people.length === 2 && b.people.length === 2);
+  a.openAudio(null);
+  b.openAudio(null);
+  await until(() => [...a.room.peers.values()].every((p) => p.listening));
+
+  const { render } = require("../tui/view");
+  const appB = new App(
+    {},
+    () => {},
+    () => {},
+    () => {},
+  );
+  appB.session = b;
+  appB.mode = "room";
+
+  // Start whisper: recipient sees chat notice, top bar banner and sidebar badge.
+  social.execute({ session: a }, "whisper", "Berti");
+  await until(() => b.whisperers.size === 1);
+  t.ok(b.history.some((m) => m.text === "Aino is whispering to you"));
+  const frameLines = render(appB, 96, 24, 1);
+  t.ok(frameLines[0].includes("Aino is whispering to you"));
+  t.ok(frameLines.join("\n").includes("whisper"));
+
+  // End whisper via /hangup: recipient clears whisper indicator and logs stop.
+  social.execute({ session: a }, "hangup", "");
+  await until(() => b.whisperers.size === 0);
+  t.ok(b.history.some((m) => m.text === "Aino stopped whispering"));
+  const clearedLines = render(appB, 96, 24, 1);
+  t.absent(clearedLines[0].includes("is whispering to you"));
+
+  // Start whisper again and leave room: close() notifies recipient and clears state.
+  social.execute({ session: a }, "whisper", "Berti");
+  await until(() => b.whisperers.size === 1);
+  await a.close();
+  await until(() => b.whisperers.size === 0);
+});
+
+test("unfriend works in lobby and room by unique saved name or #fingerprint", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paron-unfriend-"));
+  t.teardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const profile = new Profile(dir);
+  const keyA = "a".repeat(64);
+  const keyB = "b".repeat(64);
+  const keyC = "c".repeat(64);
+  profile.data.friends[keyA] = { name: "Jane Doe", volume: 100 };
+  profile.data.friends[keyB] = { name: "Sam", volume: 100 };
+  profile.data.friends[keyC] = { name: "Sam", volume: 100 };
+  profile.save();
+
+  const app = new App(
+    { profile },
+    () => {},
+    () => {},
+    () => {},
+  );
+  // /unfriend is available in the lobby command palette.
+  app.key("palette");
+  app.key({ paste: "unfriend Jane Doe" });
+  await app.key("return");
+  t.absent(profile.data.friends[keyA]);
+  t.ok(new Profile(dir).data.friends[keyB]);
+  t.absent(new Profile(dir).data.friends[keyA]);
+
+  // Duplicate saved friend names require #fingerprint.
+  t.exception(() => social.execute(app, "unfriend", "Sam"), /Multiple friends/);
+  t.ok(profile.data.friends[keyB]);
+  t.ok(profile.data.friends[keyC]);
+
+  // Removing by #fingerprint works even when names collide.
+  social.execute(app, "unfriend", "#" + keyB);
+  t.absent(profile.data.friends[keyB]);
+  t.ok(profile.data.friends[keyC]);
+
+  // Now remaining "Sam" is unique and removable by name.
+  social.execute(app, "unfriend", "sam");
+  t.absent(profile.data.friends[keyC]);
+
+  // Unknown friend name or key throws cleanly.
+  t.exception(() => social.execute(app, "unfriend", "Nobody"), /not found/);
+});
+
+test("who panel selects participants, copies #key and fits all terminal sizes", (t) => {
+  const { render } = require("../tui/view");
+  const { cells } = require("../tui/screen");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paron-who-"));
+  t.teardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const profile = new Profile(dir);
+  const keyPeer = "d".repeat(64);
+  profile.data.friends[keyPeer] = { name: "Anna Maija", volume: 100 };
+  const app = new App(
+    { profile },
+    () => {},
+    () => {},
+    () => {},
+  );
+  const s = (app.session = new Session(false));
+  s.title = "Team";
+  s.people = [
+    {
+      peerId: "self",
+      name: "Me",
+      key: "1".repeat(64),
+      presence: "online",
+      isSelf: true,
+    },
+    {
+      peerId: "p1",
+      name: "Anna Maija",
+      key: keyPeer,
+      presence: "away",
+      isSelf: false,
+    },
+  ];
+  app.mode = "room";
+  app.back = "room";
+  social.execute(app, "who", "");
+  t.is(app.mode, "who");
+  t.is(s.history.length, 0);
+
+  app.key("down");
+  t.is(app.whoIndex, 1);
+  let copied = null;
+  app.copyText = (text, cb) => {
+    copied = text;
+    cb(true);
+  };
+  app.key("y");
+  t.is(copied, "#" + keyPeer);
+  t.ok(app.copyNotice.includes("Key copied"));
+
+  for (const depth of [1, 4, 8, 24]) {
+    for (const [w, h] of [
+      [38, 13],
+      [50, 16],
+      [80, 24],
+    ]) {
+      const lines = render(app, w, h, depth);
+      t.is(lines.length, h);
+      t.absent(lines.some((l) => cells(l.replace(/\x1b\[[0-9;]*m/g, "")) >= w));
+    }
+  }
+  const plain = render(app, 80, 24, 1).join("\n");
+  t.ok(plain.includes("★ Anna Maija"));
+  t.ok(plain.includes("#" + keyPeer));
+  app.key("escape");
+  t.is(app.mode, "room");
+});
+
+test("mentions require word boundaries and suppress redundant notice when chat is visible", async (t) => {
+  const { hasMention } = require("../tui/session");
+  t.ok(hasMention("@Al hello", "Al"));
+  t.ok(hasMention("hey @al!", "Al"));
+  t.ok(hasMention("(@Al)", "Al"));
+  t.absent(hasMention("@Alice hello", "Al"));
+  t.absent(hasMention("@Al2 hello", "Al"));
+  t.absent(hasMention("user@al.com", "Al"));
+  t.ok(hasMention("hei @Ääni?", "Ääni"));
+  t.absent(hasMention("hei @Ääninen?", "Ääni"));
+  t.ok(hasMention("ping @C++ now", "C++"));
+  t.ok(hasMention("@Anna Maija moi", "Anna Maija"));
+  t.absent(hasMention("@Anna Maijala moi", "Anna Maija"));
+
+  const local = await net(2);
+  const code = randomRoom();
+  const a = new Session(false);
+  const b = new Session(false);
+  t.teardown(async () => {
+    await Promise.all([a.close(), b.close()]);
+    await local.destroy();
+  });
+  let chatVisible = true;
+  b.isChatVisible = () => chatVisible;
+  await a.start("Alice", code, true, local.bootstrap);
+  await b.start("Al", code, true, local.bootstrap);
+  await until(() => a.people.length === 2 && b.people.length === 2);
+
+  // @Alice must not trigger mention for Al.
+  a.send("@Alice hello");
+  await until(() => b.history.some((m) => m.text === "@Alice hello"));
+  t.absent(b.history.find((m) => m.text === "@Alice hello").mention);
+  t.absent(b.history.some((m) => m.text.includes("mentioned you")));
+
+  // @Al while chat is visible marks mention without redundant room notice.
+  a.send("ping @Al");
+  await until(() => b.history.some((m) => m.text === "ping @Al"));
+  t.ok(b.history.find((m) => m.text === "ping @Al").mention);
+  t.absent(b.history.some((m) => m.text.includes("mentioned you")));
+
+  // @Al while scrolled up / compact / panel logs the mention notice.
+  chatVisible = false;
+  a.send("again @Al!");
+  await until(() => b.history.some((m) => m.text === "again @Al!"));
+  t.ok(b.history.find((m) => m.text === "again @Al!").mention);
+  t.ok(b.history.some((m) => m.text === "Alice mentioned you · /mentions"));
+});
+
+test("notice flood never evicts real chat messages from the session buffer", (t) => {
+  const s = new Session(false);
+  for (let i = 0; i < 160; i++) s.log("Peer", "chat " + i);
+  for (let i = 0; i < 200; i++) s.log("", "notice " + i);
+  const chats = s.history.filter((m) => m.name);
+  const notices = s.history.filter((m) => !m.name);
+  t.is(chats.length, 160);
+  t.is(chats[0].text, "chat 0");
+  t.is(chats.at(-1).text, "chat 159");
+  t.is(notices.length, 60);
+  t.is(notices[0].text, "notice 140");
+  t.is(notices.at(-1).text, "notice 199");
+});

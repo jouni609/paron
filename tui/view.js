@@ -68,7 +68,9 @@ function prompt(ui, app) {
         ? active
           ? "Write a message  ·  @ people"
           : browsing
-            ? "R to reply to a message"
+            ? app.selectedMessage?.private
+              ? "R to reply privately via /dm"
+              : "R to reply to a message"
             : "Press Enter to chat"
         : app.focus
           ? "Room name or invite link"
@@ -112,7 +114,16 @@ function prompt(ui, app) {
       part("│ ", 2, active ? 5 : 7),
     );
   input.rows.forEach((text, i) => {
-    if (!commands) {
+    const prefix = i ? "   " : commands ? " ❯/" : finding ? " ? " : " ❯ ";
+    const cmd = commands && value ? app.commands[app.choice]?.[0] : null;
+    const valCells = cells(value);
+    const ghost =
+      cmd?.startsWith(value.toLowerCase()) &&
+      cmd.length > value.length &&
+      input.offset === 0 &&
+      pos === Array.from(value).length &&
+      valCells < w - 7;
+    if (!commands || !ghost) {
       ui.click(y + i + 1, 0, w, (col) => {
         if (app[key] !== value) return;
         app.lobbyIndex = -1;
@@ -125,23 +136,18 @@ function prompt(ui, app) {
         app.paint();
       });
     }
-    const prefix = i ? "   " : commands ? " ❯/" : finding ? " ? " : " ❯ ";
-    const cmd = commands && value ? app.commands[app.choice]?.[0] : null;
     if (browsing && (app.error || app.copyNotice)) {
       inputRow(
         y + i + 1,
         part("  " + (app.error || app.copyNotice), w - 4, app.error ? 6 : 4),
       );
-    } else if (
-      cmd?.startsWith(value.toLowerCase()) &&
-      cmd.length > value.length
-    ) {
+    } else if (ghost) {
       ui.click(y + i + 1, 5, w - 5, "tab");
       inputRow(
         y + i + 1,
         part(prefix, 3, 5),
-        part(value, value.length),
-        part(cmd.slice(value.length) + "   ⇥ Tab", w - 7 - value.length, 3),
+        part(value, valCells),
+        part(cmd.slice(value.length) + "   ⇥ Tab", w - 7 - valCells, 3),
       );
     } else {
       inputRow(
@@ -478,10 +484,15 @@ function panel(ui, app, status) {
       ...actions,
     });
   };
-  if (["settings", "volume", "radar", "favorites", "network"].includes(mode)) {
+  if (
+    ["settings", "volume", "radar", "favorites", "network", "who"].includes(
+      mode,
+    )
+  ) {
     ui.wheel(0, h, 0, w, ui.navigate);
   }
   const titles = {
+    who: "Participants",
     speakers: "Speakers",
     settings: "Settings",
     favorites: "Favorites",
@@ -607,6 +618,51 @@ function panel(ui, app, status) {
         : "Enter Join   Del Remove   Esc Back",
       { "Enter Join": "return", "Del Remove": "delete" },
     );
+  } else if (mode === "who") {
+    const peers = s.people;
+    const selected = Math.max(0, Math.min(app.whoIndex || 0, peers.length - 1));
+    const current = peers[selected];
+    const keyText = current?.key ? "#" + current.key : "No key available";
+    const keyLines = wrap(keyText, w - 4);
+    const detailRows = 1 + keyLines.length;
+    const count = Math.max(1, h - 4 - detailRows);
+    const start = Math.max(
+      0,
+      Math.min(selected - Math.floor(count / 2), peers.length - count),
+    );
+    peers.slice(start, start + count).forEach((m, i) => {
+      const idx = start + i;
+      const friend = !!app.profile?.data.friends[m.key];
+      const name = (friend ? "★ " : "") + m.name;
+      const statusTag = m.isSelf ? "you" : m.presence || "online";
+      const shortKey = m.key ? "#" + m.key.slice(0, 8) : "";
+      const tag =
+        w >= 48
+          ? statusTag + (shortKey ? "  " + shortKey : "")
+          : shortKey || statusTag;
+      option(2 + i, idx === selected, name, tag);
+      ui.click(2 + i, 0, w, () => {
+        if (s.people[idx] !== m) return;
+        app.whoIndex = idx;
+        app.copyNotice = "";
+        app.paint();
+      });
+    });
+    const detailY = bottom - 1 - detailRows;
+    const label =
+      app.copyNotice ||
+      (current
+        ? current.name +
+          " · " +
+          (current.isSelf ? "you" : current.presence || "online") +
+          (app.profile?.data.friends[current.key] ? " · friend" : "")
+        : "No participants");
+    full(detailY, label, app.copyNotice ? 4 : 3);
+    keyLines.forEach((line, i) => {
+      full(detailY + 1 + i, line, current?.key ? 5 : 3, current?.key ? 1 : 0);
+      if (current?.key) ui.click(detailY + 1 + i, 2, cells(line), "y");
+    });
+    footer("↑↓ Select   Y Copy #key   Esc Back", { "Y Copy #key": "y" });
   } else if (mode === "speakers") {
     const peers = s.people
       .slice()

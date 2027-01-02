@@ -1,5 +1,37 @@
 const { fit, wrap, cells, clean, palette: colors } = require("./screen");
 
+function parseCode(text) {
+  if (
+    !text ||
+    !text.startsWith("```") ||
+    !text.endsWith("```") ||
+    text.length < 6
+  ) {
+    return null;
+  }
+  const inner = text.slice(3, -3).trim();
+  if (!inner) return null;
+  const match = /^([a-z][a-z0-9_+#.-]{0,15})\s+([\s\S]+)$/i.exec(inner);
+  if (match && !/^=(?!=)/.test(match[2])) {
+    return { lang: match[1], code: match[2] };
+  }
+  return { lang: "", code: inner };
+}
+
+function formatReactions(reactions) {
+  if (!reactions?.size) return "";
+  const counts = new Map();
+  for (const symbol of reactions.values()) {
+    counts.set(symbol, (counts.get(symbol) || 0) + 1);
+  }
+  return (
+    "  " +
+    Array.from(counts, ([symbol, count]) =>
+      count > 1 ? symbol + " " + count : symbol,
+    ).join("  ")
+  );
+}
+
 // Map a match back to the row containing its first letter, including
 // phrases that straddle a soft wrap or a long word.
 function matchRow(msg, query) {
@@ -39,31 +71,70 @@ function history(ui, app, width, height, spacious, current, top) {
     seen = 0;
   for (const msg of s.history) {
     if (msg.cacheKey !== cacheKey) {
-      const body =
-        (msg.mention ? "@ " : "") +
-        (msg.archived ? "[history] " : "") +
-        msg.text +
-        (msg.edited ? " (edited)" : "") +
-        (msg.reactions ? "  " + [...msg.reactions.values()].join(" ") : "");
-      const code = msg.text.startsWith("```") && msg.text.endsWith("```");
+      const code = parseCode(msg.text);
+      const meta =
+        (msg.mention ? "@ " : "") + (msg.archived ? "[history] " : "");
+      const tail =
+        (msg.edited ? " (edited)" : "") + formatReactions(msg.reactions);
+      const priv = !!msg.private;
       const name = fit(msg.name, Math.min(22, Math.floor(width / 3))).trimEnd();
       const n = cells(name);
       const mine = msg.mine;
       if (spacious && name) {
-        msg.body = wrap(body, width - 6, true);
-        msg.lines = [
-          part("", width),
-          part("  " + (mine ? "❯ " : "● ") + name, n + 4, mine ? 5 : 4) +
-            part("   " + msg.time, width - n - 4, 3),
-          ...msg.body.map((t) =>
-            part("    " + t, width, code ? 5 : 2, code ? 1 : 0),
-          ),
-        ];
+        if (priv) {
+          msg.body = wrap(meta + msg.text + tail, width - 6, true);
+          msg.lines = [
+            part("", width),
+            part(" │ ", 3, 5, 11) +
+              part("◆ " + name, n + 2, 5, 11) +
+              part("   " + msg.time, width - n - 5, 3, 11),
+            ...msg.body.map(
+              (t) => part(" │ ", 3, 5, 11) + part("  " + t, width - 3, 2, 11),
+            ),
+          ];
+        } else if (code) {
+          const tag = code.lang ? "  [" + code.lang + "]" : "  [code]";
+          msg.body = wrap(meta + code.code + tail, width - 8, true);
+          msg.lines = [
+            part("", width),
+            part("  " + (mine ? "❯ " : "● ") + name, n + 4, mine ? 5 : 4) +
+              part("   " + msg.time + tag, width - n - 4, 3),
+            ...msg.body.map(
+              (t) =>
+                part("    ", 4) +
+                part(" " + t, width - 6, 5, 1) +
+                part("  ", 2),
+            ),
+          ];
+        } else {
+          msg.body = wrap(meta + msg.text + tail, width - 6, true);
+          msg.lines = [
+            part("", width),
+            part("  " + (mine ? "❯ " : "● ") + name, n + 4, mine ? 5 : 4) +
+              part("   " + msg.time, width - n - 4, 3),
+            ...msg.body.map((t) => part("    " + t, width, 2, 0)),
+          ];
+        }
+      } else if (priv) {
+        const stamp = width < 44 ? " " : " " + msg.time + "  ";
+        const author = name ? name + "  " : "";
+        const indent = 2 + stamp.length + cells(author);
+        msg.body = wrap(meta + msg.text + tail, width - indent - 1, true);
+        msg.lines = msg.body.map(
+          (text, i) =>
+            part(" │", 2, 5, 11) +
+            part(i ? "" : stamp, stamp.length, 3, 11) +
+            part(i ? "" : author, cells(author), 5, 11) +
+            part(text, width - indent, 2, 11),
+        );
       } else {
+        const display = code
+          ? meta + (code.lang ? "[" + code.lang + "] " : "") + code.code + tail
+          : meta + msg.text + tail;
         const stamp = width < 44 ? "  " : "  " + msg.time + "  ";
         const author = name ? name + "  " : "";
         const indent = stamp.length + cells(author);
-        msg.body = wrap(body, width - indent - 1, true);
+        msg.body = wrap(display, width - indent - 1, true);
         msg.lines = msg.body.map(
           (text, i) =>
             part(i ? "" : stamp, stamp.length, 3) +
@@ -239,24 +310,30 @@ function roomView(ui, app, bottom, status, title) {
       ui.click(3 + i, peopleX, side, () => openLevels(m.peerId));
     }
     const live = !m.isMuted && s.active.has(m.peerId);
+    const whispering =
+      !m.isSelf &&
+      !!s.whisperers?.size &&
+      Array.from(s.whisperers).some((p) => p.peerId === m.peerId);
     const volume = s.volumes.get(m.peerId) ?? 100;
     const label =
       m.listening === false
         ? "text"
-        : m.presence === "away"
-          ? "away"
-          : s.room?.peers?.get(m.peerId)?.typingUntil > Date.now()
-            ? "typing"
-            : m.isMuted
-              ? "muted"
-              : volume !== 100
-                ? volume + "%"
-                : live
-                  ? "live"
-                  : m.isSelf
-                    ? "you"
-                    : "";
-    const tint = m.isMuted ? 3 : live ? 4 : 3;
+        : whispering
+          ? "whisper"
+          : m.presence === "away"
+            ? "away"
+            : s.room?.peers?.get(m.peerId)?.typingUntil > Date.now()
+              ? "typing"
+              : m.isMuted
+                ? "muted"
+                : volume !== 100
+                  ? volume + "%"
+                  : live
+                    ? "live"
+                    : m.isSelf
+                      ? "you"
+                      : "";
+    const tint = whispering ? 5 : m.isMuted ? 3 : live ? 4 : 3;
     const bg = live ? 1 : 0;
     return (
       edge +
@@ -302,19 +379,30 @@ function roomView(ui, app, bottom, status, title) {
       : "";
   const logo = w >= 54 ? "  ▂▅█▃   " : "  ";
   const left = w - 2 - cells(signal) - tools.length;
+  const whisperers = s.whisperers?.size
+    ? Array.from(s.whisperers, (p) => p.name)
+    : [];
+  const incomingWhisper = !s.room?.voiceTarget && whisperers.length > 0;
+  const headerText = s.room?.voiceTarget
+    ? (s.privateCall ? "CALL " : "WHISPER ") +
+      s.room.voiceTarget.name +
+      " · public chat"
+    : incomingWhisper
+      ? (whisperers.length === 1
+          ? whisperers[0] + " is whispering to you"
+          : whisperers[0] +
+            " +" +
+            (whisperers.length - 1) +
+            " whispering to you") +
+        " · " +
+        title
+      : s.room?.managed?.local
+        ? s.room.managed.local.channel + " · " + title
+        : title;
   row(
     0,
     part(logo, cells(logo), 5),
-    part(
-      s.room?.voiceTarget
-        ? (s.privateCall ? "CALL " : "WHISPER ") +
-            s.room.voiceTarget.name +
-            " · public chat"
-        : s.room?.managed?.local
-          ? s.room.managed.local.channel + " · " + title
-          : title,
-      left - cells(logo),
-    ),
+    part(headerText, left - cells(logo), incomingWhisper ? 5 : 2),
     part(tools, tools.length, 3),
     part(signal, cells(signal) + 2, status === "Connected" ? 4 : 3),
   );
@@ -469,4 +557,4 @@ function roomView(ui, app, bottom, status, title) {
   }
 }
 
-module.exports = { roomView };
+module.exports = { roomView, parseCode, formatReactions };

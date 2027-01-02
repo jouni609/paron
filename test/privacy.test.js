@@ -174,3 +174,60 @@ test("slash menu confirms full commands and preserves argument case", async (t) 
   await app.key("return");
   t.alike(sent, [[anna.key, "Mixed Case.txt"]]);
 });
+
+test("unambiguous spaced display names work in /dm and /send while collisions stay blocked", (t) => {
+  const { app, s, maija, sent } = chat();
+  // Remove "Anna" so "Anna Maija" is the sole matching participant.
+  s.room.peers.delete(1);
+  social.execute(app, "dm", "Anna Maija hei maailma");
+  social.execute(app, "dm", "anna  MAIJA   extra  spaces");
+  activities.execute(app, "send", "Anna Maija /tmp/My File.txt");
+  t.alike(sent, [
+    [maija.key, "hei maailma"],
+    [maija.key, "extra  spaces"],
+    [maija.key, "/tmp/My File.txt"],
+  ]);
+  // Word boundary: a prefix name does not match a longer word.
+  t.exception(() => social.execute(app, "dm", "Anna Maijala hei"));
+  // Adding a second peer with the same spaced name blocks guessing.
+  s.room.peers.set(3, {
+    name: "Anna Maija",
+    key: "c".repeat(64),
+    social: true,
+  });
+  t.exception(() => social.execute(app, "dm", "Anna Maija hei"), /unique/);
+  t.is(sent.length, 3);
+});
+
+test("quick DM reply uses unique name when safe and falls back to #key when ambiguous", (t) => {
+  const { app, s, anna, maija } = chat();
+  // Both "Anna" and "Anna Maija" in room -> ambiguous prefix -> must prefill #key.
+  s.log("DM ← Anna Maija", "secret", false, {
+    private: true,
+    key: maija.key,
+  });
+  app.key("b");
+  app.key("r");
+  t.is(app.mode, "commands");
+  t.is(app.query, "dm #" + maija.key + " ");
+  t.is(app.commands[0][0], "dm");
+  app.key("escape");
+  t.is(app.mode, "room");
+
+  // Replying to "Anna" when "Anna Maija" is also present also uses #key for safety.
+  s.log("DM ← Anna", "hi", false, { private: true, key: anna.key });
+  app.key("b");
+  app.key("return");
+  t.is(app.mode, "commands");
+  t.is(app.query, "dm #" + anna.key + " ");
+  app.key("escape");
+
+  // Remove "Anna" so "Anna Maija" is completely unambiguous -> prefills friendly spaced name.
+  s.room.peers.delete(1);
+  app.key("b");
+  app.key("up");
+  app.key("r");
+  t.is(app.mode, "commands");
+  t.is(app.query, "dm Anna Maija ");
+  t.is(app.commands[0][0], "dm");
+});
