@@ -4,6 +4,7 @@ const { clean, names, filterText } = require("./screen");
 const rates = [24000, 48000, 96000];
 const { parseTarget, invite, managedTarget } = require("../lib/invite");
 const { helpKey } = require("./help");
+const { parseCode } = require("./room-view");
 const Hotkeys = require("./hotkeys");
 const social = require("./social");
 const hosting = require("./hosting");
@@ -191,9 +192,11 @@ class App {
     this.findText = "";
     this.findPick = this.jumpTo = null;
     this.unread = 0;
+    this.whoIndex = 0;
     this.mentionIndex = 0;
     this.hideMentions = false;
     delete this.cursor.draft;
+    delete this.cursor.query;
   }
   setDraft(text, cursor) {
     this.historyIndex = -1;
@@ -245,7 +248,19 @@ class App {
   }
   reply(msg = this.session.history.findLast((m) => m.name && !m.mine)) {
     if (msg?.private) {
-      this.error = "Private message · use /dm";
+      const dest = social.dmTarget(this.session, msg.key);
+      if (!dest) {
+        this.error = "Private message · use /dm";
+        return;
+      }
+      this.back = this.mode === "messages" ? this.messageBack : this.mode;
+      this.selectedMessage = null;
+      this.mode = "commands";
+      this.reviewDraft = null;
+      this.query = "dm " + dest + " ";
+      delete this.cursor.query;
+      this.choice = 0;
+      this.error = "";
       return;
     }
     const name = clean(msg?.name).trim();
@@ -293,7 +308,8 @@ class App {
     } else if (k === "o") activities.openLink(this, msg);
     else if (k === "r" || k === "return") this.reply(msg);
     else if (k === "y") {
-      this.copyText(clean(msg.text), (ok) => {
+      const parsed = parseCode(msg.text);
+      this.copyText(clean(parsed ? parsed.code : msg.text), (ok) => {
         if (this.mode !== "messages" || this.selectedMessage !== msg) return;
         this.copyNotice = ok
           ? "Message copied"
@@ -615,7 +631,7 @@ class App {
         this.mode = "settings";
       } else this.mode = selected;
     } else if (
-      (k === "tab" || k === "right") &&
+      k === "tab" &&
       selected &&
       !this.query
         .trimStart()
@@ -623,10 +639,25 @@ class App {
         .startsWith(selected + " ")
     ) {
       this.query = selected;
+      delete this.cursor.query;
+      this.choice = 0;
+    } else if (
+      k === "right" &&
+      selected &&
+      this.query &&
+      !/\s/.test(this.query) &&
+      (this.cursor.query ?? Array.from(this.query).length) ===
+        Array.from(this.query).length &&
+      this.query.toLowerCase() !== selected
+    ) {
+      this.query = selected;
+      delete this.cursor.query;
       this.choice = 0;
     } else if (
       matches.length &&
-      ["home", "end", "pageup", "pagedown"].includes(k)
+      (k === "pageup" ||
+        k === "pagedown" ||
+        (!this.query && (k === "home" || k === "end")))
     ) {
       const last = matches.length - 1;
       this.choice =
@@ -645,18 +676,10 @@ class App {
     } else if ((k === "up" || k === "down") && matches.length) {
       this.choice =
         (this.choice + matches.length + (k === "up" ? -1 : 1)) % matches.length;
-    } else if (k === "clear" || k === "word") {
-      this.query = k === "clear" ? "" : this.query.replace(/\S+\s*$/, "");
-      this.choice = 0;
-    } else if (
-      k === "backspace" ||
-      (Array.from(k).length === 1 && clean(k) === k)
-    ) {
-      this.query =
-        k === "backspace"
-          ? Array.from(this.query).slice(0, -1).join("")
-          : (this.query + k).slice(0, 1200);
-      this.choice = 0;
+    } else {
+      const before = this.query;
+      this.edit("query", k, 1200);
+      if (this.query !== before) this.choice = 0;
     }
   }
   async leave() {
@@ -722,6 +745,11 @@ class App {
     s.stereo = !this.options.mono;
     s.talkKey = this.talkKey;
     s.alerts = this.alerts;
+    s.isChatVisible = () =>
+      !this.picker &&
+      !this.scroll &&
+      (!this.compact || this.mode === "chat") &&
+      ["room", "chat", "messages", "commands", "find"].includes(this.mode);
     this.setting = 0;
     this.error = "";
     this.networkIndex = 0;
@@ -856,13 +884,16 @@ class App {
       const text = clean(k.paste.replace(/[\r\n\t]+/g, " ")).trim();
       if (!text) return;
       if (this.mode === "commands") {
-        if (this.query.length + text.length > 1200) {
+        const chars = Array.from(this.query);
+        const pos = this.cursor.query ?? chars.length;
+        const insert = Array.from(this.query ? text : text.replace(/^\//, ""));
+        if (chars.length + insert.length > 1200) {
           this.error = "Command too long";
           return this.paint();
         }
-        this.query = (
-          this.query + (this.query ? text : text.replace(/^\//, ""))
-        ).slice(0, 1200);
+        chars.splice(pos, 0, ...insert);
+        this.query = chars.join("");
+        this.cursor.query = pos + insert.length;
         this.choice = 0;
         return this.paint();
       }
@@ -905,7 +936,7 @@ class App {
     }
     this.error = "";
     const cmd = k.toLowerCase();
-    if (this.mode !== "invite") this.copyNotice = "";
+    if (this.mode !== "invite" && this.mode !== "who") this.copyNotice = "";
     if (k === "interrupt") return this.quit();
 
     if (
@@ -954,7 +985,42 @@ class App {
       this.mode = "commands";
       this.reviewDraft = null;
       this.query = "";
+      delete this.cursor.query;
       this.choice = 0;
+    } else if (this.mode === "who") {
+      const peers = s.people;
+      const last = Math.max(0, peers.length - 1);
+      this.whoIndex = Math.max(0, Math.min(this.whoIndex, last));
+      if (k === "escape" || k === "return") {
+        this.copyNotice = "";
+        this.mode = this.back;
+      } else if (k === "up" || k === "down" || k === "home" || k === "end") {
+        this.copyNotice = "";
+        if (peers.length) {
+          this.whoIndex =
+            k === "home"
+              ? 0
+              : k === "end"
+                ? last
+                : Math.max(
+                    0,
+                    Math.min(last, this.whoIndex + (k === "up" ? -1 : 1)),
+                  );
+        }
+      } else if (cmd === "y") {
+        const picked = peers[this.whoIndex];
+        if (!picked?.key) {
+          this.copyNotice = "No key available";
+        } else {
+          this.copyText("#" + picked.key, (ok) => {
+            if (this.session !== s || this.mode !== "who") return;
+            this.copyNotice = ok
+              ? "Key copied (#" + picked.key.slice(0, 12) + "…)"
+              : "Copy unavailable. F6 to select.";
+            this.paint();
+          });
+        }
+      }
     } else if (this.mode === "speakers") {
       if (k === "escape" || k === "return") this.mode = this.back;
       if (cmd === "m") s.mute();
@@ -1118,15 +1184,22 @@ class App {
         const text = this.draft.trim();
         const literal = !s.demo && text.startsWith("//");
         if (!s.demo && !literal && text.startsWith("/")) {
-          const first = commands.parse(text.slice(1)).name;
-          if (!this.extraCommands.some(([name]) => name === first)) {
+          const { name: first, arg } = commands.parse(text.slice(1));
+          const isExtra = this.extraCommands.some(([name]) => name === first);
+          const isAction =
+            !arg && this.roomActions.some(([name]) => name === first);
+          if (!isExtra && !isAction) {
             this.error = "Unknown command · // for public text";
             return this.paint();
           }
           this.mode = "commands";
           this.back = "room";
           this.query = text.slice(1);
-          this.choice = 0;
+          delete this.cursor.query;
+          const matchIndex = this.commands.findIndex(
+            ([name]) => name === first,
+          );
+          this.choice = matchIndex >= 0 ? matchIndex : 0;
           this.reviewDraft = this.draft;
           this.setDraft("");
           this.error = "Review command · Enter to confirm";

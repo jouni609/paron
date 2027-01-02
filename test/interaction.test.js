@@ -464,3 +464,157 @@ test("help filters by keys and descriptions, folds, clears and resumes the edito
   t.is(a.cursor.draft, 0);
   await a.leave();
 });
+
+test("command palette supports full cursor editing, horizontal scroll caret and built-in chat commands", async (t) => {
+  const a = create({ target: "Room" });
+  await a.join();
+  a.key("palette");
+  a.key({ paste: "dm Anna hllo" });
+  // Move cursor left inside "hllo", insert 'e', test home/end/delete/wordleft/wordright/word.
+  for (const k of ["left", "left", "left", "e"]) a.key(k);
+  t.is(a.query, "dm Anna hello");
+  t.is(a.cursor.query, 10);
+  a.key("home");
+  t.is(a.cursor.query, 0);
+  // Right inside query moves cursor rather than replacing query.
+  a.key("right");
+  t.is(a.cursor.query, 1);
+  t.is(a.query, "dm Anna hello");
+  a.key("wordright");
+  a.key("wordright");
+  a.key("delete");
+  t.is(a.query, "dm Anna ello");
+  a.key("end");
+  a.key("!");
+  t.is(a.query, "dm Anna ello!");
+  a.key("wordleft");
+  a.key("h");
+  t.is(a.query, "dm Anna hello!");
+  a.key("end");
+  a.key("word");
+  t.is(a.query, "dm Anna ");
+
+  // Caret stays within terminal bounds and tracks cursor when query scrolls horizontally.
+  a.key("clear");
+  a.key({ paste: "dm Anna " + "x".repeat(60) });
+  const endFrame = render(a, 38, 13, 1);
+  const [endRow, endCol] = endFrame.caret.split(";").map(Number);
+  t.ok(endCol >= 6 && endCol < 38);
+  a.key("home");
+  const homeFrame = render(a, 38, 13, 1);
+  const [homeRow, homeCol] = homeFrame.caret.split(";").map(Number);
+  t.is(homeRow, endRow);
+  t.ok(homeCol < endCol);
+
+  // Built-in roomActions typed or pasted in chat are accepted for review (not rejected as unknown).
+  a.key("escape");
+  const s = a.session;
+  s.demo = false;
+  s.status = "Joined";
+  s.room = {
+    peers: new Map(),
+    networkStats: () => [],
+    setMute() {},
+    leave() {},
+  };
+  s.audio = { running: true, setMute() {}, close() {} };
+  a.mode = "chat";
+  a.key({ paste: "/mute" });
+  await a.key("return");
+  t.is(a.mode, "commands");
+  t.is(a.query, "mute");
+  t.is(a.commands[a.choice][0], "mute");
+  await a.key("return");
+  t.is(s.mic, "Muted");
+
+  a.mode = "chat";
+  a.key({ paste: "/network" });
+  await a.key("return");
+  t.is(a.mode, "commands");
+  t.is(a.commands[a.choice][0], "network");
+  await a.key("return");
+  t.is(a.mode, "network");
+  a.key("escape");
+
+  // Unknown commands or room actions with bogus arguments still stay blocked.
+  a.mode = "chat";
+  a.key({ paste: "/mute extra" });
+  await a.key("return");
+  t.is(a.mode, "chat");
+  t.ok(a.error.includes("Unknown command"));
+  s.demo = true;
+  await a.leave();
+});
+
+test("DMs are visually distinct, reactions are grouped and /code hides backticks while staying copyable", async (t) => {
+  const a = create({ target: "Room" });
+  await a.join();
+  const s = a.session;
+  s.log("DM ← Aino", "private hello", false, {
+    private: true,
+    key: "a".repeat(64),
+  });
+  const reacted = {
+    id: "1".repeat(24),
+    key: "b".repeat(64),
+    reactions: new Map([
+      ["k1", "👍"],
+      ["k2", "👍"],
+      ["k3", "👍"],
+      ["k4", "🔥"],
+    ]),
+  };
+  s.log("Eeli", "nice work", false, reacted);
+  s.log("Aino", "```js const answer = 42```");
+
+  // Spacious (wide) rendering
+  const widePlain = render(a, 96, 24, 1).join("\n");
+  t.ok(widePlain.includes("│ ◆ DM ← Aino"));
+  t.ok(widePlain.includes("👍 3  🔥"));
+  t.absent(widePlain.includes("👍 👍"));
+  t.ok(widePlain.includes("[js]"));
+  t.ok(widePlain.includes("const answer = 42"));
+  t.absent(widePlain.includes("```"));
+
+  // Narrow rendering
+  const narrowPlain = render(a, 42, 16, 1).join("\n");
+  t.ok(narrowPlain.includes("│ DM ← Aino"));
+  t.ok(narrowPlain.includes("[js] const answer = 42"));
+  t.absent(narrowPlain.includes("```"));
+
+  // TrueColor DM uses tinted background (different from public messages)
+  const colorLines = render(a, 96, 24, 24);
+  const dmLine = colorLines.find((l) => l.includes("private hello"));
+  const pubLine = colorLines.find((l) => l.includes("nice work"));
+  t.ok(dmLine && pubLine);
+  const bgBefore = (line, text) =>
+    line
+      .slice(0, line.indexOf(text))
+      .match(/\x1b\[48;2;\d+;\d+;\d+m/g)
+      ?.at(-1);
+  t.not(bgBefore(dmLine, "private hello"), bgBefore(pubLine, "nice work"));
+
+  // Bounds check across all sizes and depths
+  for (const depth of [1, 4, 8, 24]) {
+    for (const [w, h] of [
+      [38, 13],
+      [50, 16],
+      [96, 25],
+    ]) {
+      const lines = render(a, w, h, depth);
+      t.is(lines.length, h);
+      t.absent(lines.some((l) => cells(l.replace(/\x1b\[[0-9;]*m/g, "")) >= w));
+    }
+  }
+
+  // Pressing Y on a /code message copies clean code without triple backticks.
+  let copied = null;
+  a.copyText = (text, cb) => {
+    copied = text;
+    cb(true);
+  };
+  a.key("b");
+  a.key("y");
+  t.is(copied, "const answer = 42");
+  await a.leave();
+});

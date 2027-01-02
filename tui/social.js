@@ -4,12 +4,13 @@ const { clean } = require("./screen");
 const lobby = {
   identity: "on | off · next join",
   friends: "List saved fingerprints",
+  unfriend: "name or #fingerprint",
   history: "on | off · public chat",
 };
 const room = {
-  who: "Show IDs and fingerprints",
+  who: "Show participants and copy #keys",
   friend: "name fingerprint",
-  unfriend: "fingerprint",
+  unfriend: "name or #fingerprint",
   friends: "List saved friends",
   away: "Set away",
   back: "Set online",
@@ -47,22 +48,80 @@ function target(s, who) {
   if (!peer.social || !peer.key) throw Error("Peer needs a newer Paron");
   return peer;
 }
-// DM and file commands put free text after a single-word recipient.
-// "Anna Maija hello" could address Anna or Anna Maija. Never guess.
+function normalizeName(text) {
+  return clean(text).trim().replace(/\s+/g, " ").toLowerCase();
+}
+// DM and file commands put free text after a recipient name (which may contain
+// spaces) or #fingerprint. "Anna Maija hello" could address Anna or Anna Maija
+// when both are present. Never guess when multiple peers match at a word boundary.
 function recipient(s, arg) {
-  const [who] = arg.split(/\s+/);
-  const peer = target(s, who);
-  if (!who.startsWith("#")) {
-    const normalize = (text) =>
-      clean(text).trim().replace(/\s+/g, " ").toLowerCase();
-    const input = normalize(arg) + " ";
-    for (const other of s.room.peers.values()) {
-      if (other !== peer && input.startsWith(normalize(other.name) + " ")) {
-        throw Error("Ambiguous recipient · use #fingerprint from /who");
+  const trimmed = String(arg || "").trimStart();
+  if (!trimmed) {
+    throw Error("Use a unique name or #fingerprint from /who");
+  }
+  if (trimmed.startsWith("#")) {
+    const [who] = trimmed.split(/\s+/, 1);
+    const peer = target(s, who);
+    return [peer, trimmed.slice(who.length).trim()];
+  }
+  const tokens = [];
+  for (const match of trimmed.matchAll(/\S+/g)) {
+    tokens.push({
+      norm: clean(match[0]).trim().toLowerCase(),
+      end: match.index + match[0].length,
+    });
+  }
+  const matches = [];
+  for (const peer of s.room.peers.values()) {
+    const norm = normalizeName(peer.name);
+    const parts = norm ? norm.split(" ") : [];
+    if (!parts.length || tokens.length < parts.length) continue;
+    let ok = true;
+    for (let i = 0; i < parts.length; i++) {
+      if (tokens[i].norm !== parts[i]) {
+        ok = false;
+        break;
       }
     }
+    if (ok) {
+      matches.push({ peer, norm, end: tokens[parts.length - 1].end });
+    }
   }
-  return [peer, arg.slice(who.length).trim()];
+  if (!matches.length) {
+    throw Error("Use a unique name or #fingerprint from /who");
+  }
+  if (matches.length > 1) {
+    const distinct = new Set(matches.map((m) => m.norm));
+    throw Error(
+      distinct.size === 1
+        ? "Use a unique name or #fingerprint from /who"
+        : "Ambiguous recipient · use #fingerprint from /who",
+    );
+  }
+  const { peer, end } = matches[0];
+  if (!peer.social || !peer.key) throw Error("Peer needs a newer Paron");
+  return [peer, trimmed.slice(end).trim()];
+}
+function dmTarget(s, key) {
+  const peers = s.room?.peers ? Array.from(s.room.peers.values()) : [];
+  const peer = key ? peers.find((p) => p.key === key) : null;
+  if (!peer) return key ? "#" + key : null;
+  const norm = normalizeName(peer.name);
+  const raw = clean(peer.name).trim();
+  const unambiguous =
+    !!norm &&
+    !raw.startsWith("#") &&
+    !peers.some((other) => {
+      if (other === peer) return false;
+      const otherNorm = normalizeName(other.name);
+      if (!otherNorm) return false;
+      return (
+        otherNorm === norm ||
+        (norm + " ").startsWith(otherNorm + " ") ||
+        (otherNorm + " ").startsWith(norm + " ")
+      );
+    });
+  return unambiguous ? raw : "#" + peer.key;
 }
 function tell(s, peer, action) {
   if (!peer || !s.room.action(action, peer)) {
@@ -86,6 +145,9 @@ function resetVoice(s, peer = null, call = false) {
 function route(s, peer, call = false) {
   if (peer && !s.audio?.running) throw Error("Voice unavailable");
   resetVoice(s, peer, call);
+  if (peer && !call) {
+    s.room.action?.({ kind: "whisper", active: true }, peer);
+  }
   s.log(
     "",
     peer
@@ -97,9 +159,15 @@ function route(s, peer, call = false) {
 }
 function hangup(s, notify = true) {
   const active = !!s.room.voiceTarget;
+  const wasWhisper = active && !s.privateCall;
   const req = s.callRequest;
   const peer = s.room.voiceTarget || req?.peer;
-  if (notify && peer) s.room.action({ kind: "hangup" }, peer);
+  if (notify && peer) {
+    s.room.action?.(
+      wasWhisper ? { kind: "whisper", active: false } : { kind: "hangup" },
+      peer,
+    );
+  }
   s.callRequest = null;
   if (active) return route(s, null);
   if (req) {
@@ -115,6 +183,7 @@ function hangup(s, notify = true) {
   }
 }
 function depart(s, p) {
+  if (s.whisperers?.delete(p)) s.changed?.();
   if (s.callRequest?.peer === p) s.callRequest = null;
   if (s.room.voiceTarget === p) {
     // Managed rooms can reuse the very same peer object after readmission.
@@ -212,6 +281,19 @@ function incoming(s, p, a) {
         route(s, p, true);
       }
       break;
+    case "whisper":
+      if (typeof a.active === "boolean") {
+        s.whisperers ??= new Set();
+        if (a.active) {
+          if (!s.whisperers.has(p)) {
+            s.whisperers.add(p);
+            s.log("", p.name + " is whispering to you");
+          }
+        } else if (s.whisperers.delete(p)) {
+          s.log("", p.name + " stopped whispering");
+        }
+      }
+      break;
     case "hangup":
       if (s.room.voiceTarget === p) {
         hangup(s, false);
@@ -303,14 +385,35 @@ function execute(app, cmd, arg) {
     return;
   }
   if (cmd === "who") {
-    for (const p of s.people) note(p.name + " · " + p.presence + " #" + p.key);
+    app.mode = "who";
+    app.whoIndex = 0;
+    app.copyNotice = "";
     return;
   }
   if (cmd === "friend" || cmd === "unfriend") {
     const profile = contacts(app);
     let key, previous;
     if (cmd === "unfriend") {
-      key = arg.replace(/^#/, "");
+      const query = clean(arg).trim();
+      if (!query) throw Error("Use a saved friend name or #fingerprint");
+      if (query.startsWith("#") || /^[a-f0-9]{64}$/i.test(query)) {
+        key = query.replace(/^#/, "").toLowerCase();
+        if (!Object.hasOwn(profile.data.friends, key)) {
+          throw Error("Friend not found · check /friends");
+        }
+      } else {
+        const norm = normalizeName(query);
+        const matches = Object.entries(profile.data.friends).filter(
+          ([, f]) => normalizeName(f.name) === norm,
+        );
+        if (!matches.length) throw Error("Friend not found · check /friends");
+        if (matches.length > 1) {
+          throw Error(
+            "Multiple friends match · use #fingerprint from /friends",
+          );
+        }
+        key = matches[0][0];
+      }
       previous = profile.data.friends[key];
       delete profile.data.friends[key];
     } else {
@@ -420,5 +523,6 @@ module.exports = {
   message,
   target,
   recipient,
+  dmTarget,
   tell,
 };
