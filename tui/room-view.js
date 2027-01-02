@@ -330,9 +330,9 @@ function roomView(ui, app, bottom, status, title) {
     ? (controls ? "D  " : "") + "Sound " + (s.deaf ? "off" : "on")
     : "";
   const info = s.keys?.ptt
-    ? "F" + s.talkKey + " Hold   F9 Lock"
+    ? s.holdKey + " Hold   F9 Lock"
     : s.keys?.ptm
-      ? "F" + s.talkKey + " Hold to mute"
+      ? s.holdKey + " Hold to mute"
       : s.keys
         ? "Global F9 / F10"
         : !controls

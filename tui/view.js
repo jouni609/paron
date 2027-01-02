@@ -844,9 +844,9 @@ function render(app, cols, rows, depth = 24) {
       line(
         h - 2,
         s.keys?.ptt
-          ? "PTT F" + s.talkKey + "   F9 Lock   F10 Sound"
+          ? "PTT " + s.holdKey + "   F9 Lock   F10 Sound"
           : s.keys?.ptm
-            ? "Hold F" + s.talkKey + " to mute"
+            ? "Hold " + s.holdKey + " to mute"
             : s.keys
               ? "Global F9 Mic   F10 Sound"
               : "M Mic   D Sound",

@@ -126,14 +126,19 @@ The optional Node-API module checks only the chosen hold key, F9 and F10 while e
 in a live voice room. They act globally even with another app focused.
 The keys are not reserved and other programs can react to them too.
 Use /hotkeys to enable F9 microphone toggle and F10 sound toggle.
-Use /pttkey to cycle F8 (default), F7, F11 and F12. Changing the key stops active global controls.
+Use /pttkey to cycle F8 (default), F7, F11 and F12. Updated Windows builds
+also offer XBUTTON1, XBUTTON2, CapsLock, Right Alt and F13–F24.
+Changing the key stops active global controls.
 Use /ptt to start muted, hold the key to talk, and release to mute. F9 or M
 locks or unlocks PTT. Release and press the key again after unlocking.
 Use /ptm to temporarily mute an open mic while holding the same key. M or F9
 while held cancels automatic reopening. A previously muted mic stays muted.
 PTT bypasses the voice threshold. Leaving PTT restores the threshold
-and mutes the mic. /hotkeys disables any active global controls. Leaving
-the room or switching devices disables the controls.
+and mutes the mic. /hotkeys disables any active global controls. Paron
+remembers the mode for the next voice room and after device changes.
+The mic starts muted. Release a held PTT key before pressing it to talk.
+Global controls always give local feedback for mic and sound changes
+unless sound is off. Toggling sound itself plays a confirmation.
 
 Build from the project root using CMake, Ninja, a Windows compiler
 and the Node SDK as described in [native audio](../native/audio/README.md).
@@ -219,7 +224,7 @@ The room clock runs while at least one peer is connected. The meters show
 input level before the voice gate and decoded levels before volume controls.
 Sustained input while muted can trigger a local warning, including from
 background noise. No muted frames are encoded. Hold modes suppress warnings.
-**/alerts** toggles short local join and leave sounds, off by default.
+**/alerts** toggles short local join, leave, microphone and sound cues, off by default.
 
 A threshold of zero transmits continuously when unmuted. The talk label
 indicates recent audio packets, including silence in continuous mode.
@@ -255,16 +260,18 @@ independently. Test simultaneous speech before relying on group calls.
 The live path uses the [shared audio mixer](../docs/audio.md).
 PortAudio plays incoming speakers in stereo when supported. Launch with `--mono` for centered playback. The microphone and transmitted Opus frames stay mono.
 In the lobby press **F5** or **F3** then **A** to select devices and test playback.
+Without a saved pair, Paron preselects the Windows WASAPI defaults when available.
 Inside a device list, press **/** to search by name or host API, Enter to select a result or Esc to clear the filter.
 Press **M** for raw PCM or Opus, **Enter** on Test audio to record three seconds,
 and **T** to save. Press **B** to record once and hear PCM followed by Opus. The level meter shows microphone activity while recording. The standalone `npm run audio:mic` uses the same panel.
 
-In a live audio room use **F5**, **/audio** or **S** then **A**. Select the input and
+In a room, even after skipping audio setup, use **F5**, **/audio** or **S** then **A**. Select the input and
 output and apply with **T**. The room stays connected. The two streams
 restart muted and Paron attempts to restore the previous pair on failure.
 Press **M** in the room to unmute. The local recording test is limited to
-the lobby and standalone tool. Demo and text-only sessions do not open devices.
-Press **P** on the device overview to preview one of three profiles. **T**
+the lobby and standalone tool. Demo and --no-audio sessions do not open devices.
+Press **P** on the device overview to preview one of three profiles.
+Use **N** to edit its name, Enter to accept or Esc to cancel. **T**
 saves the selected pair and makes it the default. After a device error
 Paron retries a saved pair muted when both names and host APIs match uniquely.
 Use **F5** for manual selection if the devices do not return.

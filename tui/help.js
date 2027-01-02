@@ -104,9 +104,9 @@ function shortcuts(app) {
         "Move the selected voice with ← and →. A restores automatic placement.",
       ],
       [
-        "Join / leave",
+        "Audio alerts",
         "/alerts",
-        "Toggle local join and leave sounds. Off by default.",
+        "Toggle local join, leave, mic and sound cues. Off by default.",
       ],
     );
   }
@@ -143,21 +143,21 @@ function shortcuts(app) {
           [
             "Push to talk",
             "/ptt",
-            "Hold F" +
-              s.talkKey +
+            "Hold " +
+              s.holdKey +
               " to talk. F9 toggles the lock. These keys work outside Paron.",
           ],
           [
             "Push to mute",
             "/ptm",
-            "Hold F" +
-              s.talkKey +
+            "Hold " +
+              s.holdKey +
               " to mute while speaking. F9 or M cancels automatic reopening.",
           ],
           [
             "Hold key",
             "/pttkey",
-            "Cycle F8, F7, F11 and F12. Changing the key disables active global controls.",
+            "Cycle available hold keys. Changing the key disables active global controls.",
           ],
           [
             "Global shortcuts",

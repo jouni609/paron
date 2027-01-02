@@ -218,3 +218,77 @@ test("speak cleans up timers on clearSpeak and session close", async (t) => {
   t.is(s.activeTimers.size, 0);
   t.is(s.active.size, 0);
 });
+
+test("global controls always confirm locally, ordinary controls follow alerts", async (t) => {
+  const s = voice(),
+    events = [];
+  s.audio.notify = (event) => events.push(event);
+  s.mute();
+  t.alike(events, []);
+  s.alerts = true;
+  s.mute();
+  s.mute();
+  s.alerts = false;
+  let mask = 0;
+  s.toggleKeys(false, () => mask);
+  for (const value of [2, 2, 0, 4, 0, 2, 0, 4]) {
+    mask = value;
+    s.keys.poll();
+  }
+  t.alike(events, ["micOn", "micOff", "micOn", "deafOn", "deafOff"]);
+  await s.close();
+});
+test("blocked microphone requests explain admission and private call state", async (t) => {
+  const s = voice();
+  s.mute();
+  s.room.managed = {};
+  s.mute();
+  t.is(s.history.at(-1).text, "Waiting for room admission");
+  s.room.managed.local = true;
+  s.callRequest = { incoming: false };
+  s.mute();
+  t.is(s.history.at(-1).text, "Waiting for call answer");
+  s.callRequest = null;
+  s.room.voiceTarget = { peerId: "gone" };
+  s.room.peers = new Map();
+  s.mute();
+  t.is(s.history.at(-1).text, "Private peer left · use /hangup");
+  t.is(s.mic, "Muted");
+  await s.close();
+});
+test("only extended Windows modules offer additional hold keys", (t) => {
+  const Hotkeys = require("../tui/hotkeys");
+  t.alike(Hotkeys.available({ selectableButtons: true }), [8, 7, 11, 12]);
+  const labels = Hotkeys.available({ extendedButtons: true }).map(
+    Hotkeys.label,
+  );
+  t.is(labels.length, 20);
+  for (const key of [
+    "XBUTTON1",
+    "XBUTTON2",
+    "CapsLock",
+    "Right Alt",
+    "F13",
+    "F24",
+  ]) {
+    t.ok(labels.includes(key));
+  }
+  t.is(ui({ talkKey: 999, hotkeyMode: "ptt" }).app.hotkeyMode, "off");
+});
+test("Windows commands persist enabled modes and explicit disable", async (t) => {
+  if (process.platform !== "win32") return t.pass();
+  const { app, read } = ui({ demo: false });
+  const s = (app.session = voice());
+  const toggle = s.toggleKeys.bind(s);
+  s.toggleKeys = (mode) => toggle(mode, () => 0);
+  for (const name of ["ptt", "ptm", "hotkeys", "hotkeys"]) {
+    app.query = name;
+    app.choice = 0;
+    app.back = "room";
+    const disable = name === "hotkeys" && s.keys;
+    await app.commandKey("return");
+    t.is(read().hotkeyMode, disable ? "off" : name);
+    t.is(ui(read()).app.hotkeyMode, read().hotkeyMode);
+  }
+  await s.close();
+});

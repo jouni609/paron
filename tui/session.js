@@ -23,6 +23,7 @@ class Session extends EventEmitter {
     this.pans = new Map();
     this.focusId = null;
     this.talkKey = 8;
+    this.hotkeyMode = "off";
     this.alerts = false;
     this.levels = new Map();
     this.peaks = new Map();
@@ -369,6 +370,7 @@ class Session extends EventEmitter {
     if (!audio.start()) return false;
     room.setListening?.(true);
     this.mic = "Muted";
+    if (this.hotkeyMode !== "off") this.toggleKeys(this.hotkeyMode);
     for (const id of new Set([
       ...this.volumes.keys(),
       ...this.pans.keys(),
@@ -414,7 +416,10 @@ class Session extends EventEmitter {
     this.retryTimer.unref();
   }
   async switchDevices(preferences) {
-    if (this.closed || !this.audio || this.switching) {
+    if (!this.closed && this.status === "Connecting" && this.mic === "Off") {
+      throw new Error("Wait for the room to connect and try again.");
+    }
+    if (this.closed || !this.room || this.switching) {
       throw new Error("Audio unavailable");
     }
     const previous = this.audio;
@@ -426,13 +431,24 @@ class Session extends EventEmitter {
     this.room.setMute(true);
     this.audio = null;
     try {
-      await previous.close();
+      await previous?.close();
       this.previousAudio = null;
       if (this.closed) throw new Error("Session closed");
-      if (!this.openAudio(preferences)) {
-        await this.audio.close();
-        if (!this.closed) this.openAudio(previous.preferences);
-        throw new Error("Device switch failed. Check chat for details.");
+      try {
+        if (!this.openAudio(preferences)) {
+          throw new Error("Device switch failed. Check chat for details.");
+        }
+      } catch (error) {
+        await this.audio?.close();
+        if (!this.closed) {
+          if (previous) this.openAudio(previous.preferences);
+          else {
+            this.audio = null;
+            this.room.setListening?.(false);
+            this.mic = "Text only";
+          }
+        }
+        throw error;
       }
     } finally {
       this.previousAudio = null;
@@ -444,13 +460,22 @@ class Session extends EventEmitter {
     // Keep the user's mute intent independent of local encoder suspension.
     this.audio?.setMute(this.mic !== "On" || !this.canSend);
   }
+  cue(event) {
+    if ((this.keys || this.alerts) && (!this.deaf || event === "deafOn")) {
+      this.audio?.notify?.(event);
+    }
+  }
   toggleSound() {
     this.deaf = !this.deaf;
     if (this.deaf && this.audio) {
       this.audio.click = null;
       this.audio.mixer.flush();
     }
+    this.cue(this.deaf ? "deafOn" : "deafOff");
     this.changed();
+  }
+  get holdKey() {
+    return Hotkeys.label(this.talkKey);
   }
   get micLabel() {
     if (!this.keys?.ptt) return this.mic;
@@ -458,7 +483,7 @@ class Session extends EventEmitter {
       ? "Locked"
       : this.mic === "On"
         ? "Talking"
-        : "Hold F" + this.talkKey;
+        : "Hold " + this.holdKey;
   }
   stopKeys() {
     if (!this.keys) return;
@@ -469,6 +494,8 @@ class Session extends EventEmitter {
     this.changed();
   }
   toggleKeys(mode, read) {
+    if (mode === "ptt") mode = true;
+    if (mode === "hotkeys") mode = false;
     if (!this.audio?.running || this.closed) return;
     const disable =
       this.keys &&
@@ -488,8 +515,7 @@ class Session extends EventEmitter {
       this.log(
         "",
         (mode
-          ? "F" +
-            this.talkKey +
+          ? this.holdKey +
             (mode === "ptm" ? " hold to mute   " : " hold to talk   ")
           : "") + "F9 mute   F10 sound   (global)",
       );
@@ -561,11 +587,13 @@ class Session extends EventEmitter {
       (this.keys.restoreMic || (this.keys.previous & 1) !== 0)
     ) {
       this.keys.restoreMic = false;
+      if (this.mic !== "On") this.cue("micOff");
       this.setTalking(false);
       return;
     }
     if (this.keys?.ptt) {
       this.keys.locked = !this.keys.locked;
+      if (this.mic !== "On") this.cue(this.keys.locked ? "micOff" : "alert");
       this.keys.waitForRelease = true;
       this.setTalking(false);
       this.changed();
@@ -574,20 +602,31 @@ class Session extends EventEmitter {
     this.setTalking(this.mic !== "On");
   }
   setTalking(open) {
-    if (
-      open &&
-      ((this.room?.managed && !this.room.managed.local) ||
-        (this.callRequest && !this.callRequest.incoming) ||
-        (this.room?.voiceTarget &&
-          this.room.peers.get(this.room.voiceTarget.peerId) !==
-            this.room.voiceTarget))
-    ) {
-      return;
+    if (open) {
+      let reason;
+      if (this.room?.managed && !this.room.managed.local) {
+        reason = "Waiting for room admission";
+      } else if (this.callRequest && !this.callRequest.incoming) {
+        reason = "Waiting for call answer";
+      } else if (
+        this.room?.voiceTarget &&
+        this.room.peers.get(this.room.voiceTarget.peerId) !==
+          this.room.voiceTarget
+      ) {
+        reason = "Private peer left · use /hangup";
+      }
+      if (reason) {
+        if (this.keys?.ptt) this.keys.waitForRelease = true;
+        this.cue("alert");
+        this.log("", reason);
+        return;
+      }
     }
     if (!["On", "Muted"].includes(this.mic)) return;
     if ((this.mic === "On") === open) return;
     const muted = !open;
     this.mic = muted ? "Muted" : "On";
+    this.cue(muted ? "micOff" : "micOn");
     this.warningUntil = this.loudTicks = 0;
     this.warning = false;
     if (muted) this.audio?.setMute(true);

@@ -1,10 +1,14 @@
 "use strict";
 
-function windowsButtons(key) {
+function loadButtons() {
   if (process.platform !== "win32") throw new Error("Windows required");
-  const native = require(
+  return require(
     require("node:path").join(__dirname, "../out/keys/paron_keys.node"),
   );
+}
+
+function windowsButtons(key) {
+  const native = loadButtons();
   if (key !== 8 && !native.selectableButtons) {
     throw Error("Update the keys module");
   }
@@ -62,4 +66,17 @@ class Hotkeys {
   }
 }
 module.exports = Hotkeys;
-Hotkeys.choices = [8, 7, 11, 12];
+const extraNames = ["XBUTTON1", "XBUTTON2", "CapsLock", "Right Alt"];
+Hotkeys.label = (key) => extraNames[key - 25] ?? "F" + key;
+Hotkeys.available = (native) => {
+  const keys = [8, 7, 11, 12];
+  if (native?.extendedButtons) {
+    keys.push(25, 26, 27, 28, ...Array.from({ length: 12 }, (_, i) => 13 + i));
+  }
+  return keys;
+};
+try {
+  Hotkeys.choices = Hotkeys.available(loadButtons());
+} catch {
+  Hotkeys.choices = Hotkeys.available();
+}
