@@ -315,7 +315,7 @@ test("volume changes stay local and bitrate can change in settings", async (t) =
   t.ok(require("../tui/view").render(app, 38, 13, 1).join("").includes("90%"));
   t.is(app.session.volumes.get(2), 90);
   t.absent(app.session.volumes.get(1));
-  for (const key of ["escape", "s", "up", "right"]) app.key(key);
+  for (const key of ["escape", "s", "down", "down", "right"]) app.key(key);
   t.is(app.bitrate, 96000);
 });
 

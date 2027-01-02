@@ -259,11 +259,23 @@ function message(s, cmd, arg, m) {
   s.room.action(a);
   applyMessage(s, m, { key: s.room.publicKey }, a);
 }
+function setHistory(app, enabled) {
+  const profile = contacts(app);
+  const previous = profile.data.history;
+  if (app.session && previous && !enabled) profile.flush(app.session);
+  profile.data.history = enabled;
+  try {
+    profile.save();
+  } catch (error) {
+    profile.data.history = previous;
+    throw error;
+  }
+}
 function execute(app, cmd, arg) {
   const s = app.session;
   const note = (t) => {
     if (s) s.log("", t);
-    else app.error = t;
+    else app.notice = t;
   };
   if (cmd === "identity") {
     contacts(app).identity(toggle(arg));
@@ -272,17 +284,7 @@ function execute(app, cmd, arg) {
     );
   }
   if (cmd === "history") {
-    const profile = contacts(app);
-    const previous = profile.data.history;
-    const enabled = toggle(arg);
-    if (s && previous && !enabled) profile.flush(s);
-    profile.data.history = enabled;
-    try {
-      profile.save();
-    } catch (error) {
-      profile.data.history = previous;
-      throw error;
-    }
+    setHistory(app, toggle(arg));
     return note("Local public history " + arg + " · old files retained");
   }
   if (cmd === "friends") {
@@ -412,6 +414,7 @@ module.exports = {
   lobby,
   room,
   execute,
+  setHistory,
   incoming,
   resetVoice,
   depart,

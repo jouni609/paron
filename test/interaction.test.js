@@ -464,3 +464,163 @@ test("help filters by keys and descriptions, folds, clears and resumes the edito
   t.is(a.cursor.draft, 0);
   await a.leave();
 });
+
+test("Q and Esc ask before ending a call, other keys keep working", async (t) => {
+  let quits = 0;
+  const a = create({ target: "Room" });
+  a.quit = () => quits++;
+  await a.join();
+  const s = a.session;
+  const draw = (w = 92, h = 20) => render(a, w, h, 1).join("\n");
+  a.key("q");
+  t.is(quits, 0);
+  t.ok(draw().includes("Press Q/Y again to quit"));
+  a.key("escape");
+  t.is(a.session, s);
+  t.absent(draw().includes("again to quit"));
+  a.key("q");
+  a.key("m");
+  t.is(s.mic, "Muted");
+  t.absent(a.confirm);
+  a.key("y");
+  t.is(quits, 0);
+  a.key("q");
+  a.key("Q");
+  t.is(quits, 1);
+  a.key("escape");
+  t.ok(draw().includes("Press Esc/Y again to leave"));
+  t.ok(draw(38, 13).includes("Esc/Y Leave"));
+  a.key("return");
+  a.key("escape");
+  t.is(a.session, s, "holding a draft does not confirm leaving");
+  a.key("escape");
+  a.key("n");
+  t.is(a.session, s);
+  a.key("escape");
+  a.key("interrupt");
+  t.is(quits, 2);
+  a.key("escape");
+  await a.key("y");
+  t.ok(s.closed);
+  t.absent(a.session);
+});
+
+test("leaving alone is immediate unless the room is hosted", async (t) => {
+  const a = create({ target: "Room" });
+  const alone = async () => {
+    a.target = "Room";
+    await a.join();
+    const s = a.session;
+    s.demo = false;
+    s.status = "Joined";
+    s.people.length = 1;
+    return s;
+  };
+  let s = await alone();
+  s.room = { managed: { host: true }, networkStats: () => [], leave() {} };
+  a.key("escape");
+  t.is(a.session, s);
+  for (const [w, h] of [
+    [100, 20],
+    [60, 20],
+    [38, 13],
+    [32, 7],
+  ]) {
+    const last = render(a, w, h, 1).join("\n");
+    t.ok(/pauses/i.test(last) && last.includes("Esc/Y"), w + "x" + h);
+  }
+  await a.key("escape");
+  t.ok(s.closed);
+  s = await alone();
+  await a.key("escape");
+  t.ok(s.closed);
+});
+
+test("Esc in the lobby clears one step at a time and never quits", (t) => {
+  const a = create({ target: "abc" });
+  a.key("down");
+  a.key("escape");
+  t.is(a.lobbyIndex, -1);
+  t.is(a.target, "abc");
+  a.key("tab");
+  a.key("escape");
+  t.is(a.focus, 1);
+  a.key("escape");
+  t.is(a.target, "");
+  a.key("escape");
+  t.ok(render(a, 38, 13, 1).join("").includes("Ctrl+C to quit"));
+  a.key("x");
+  t.is(a.target, "x");
+  t.is(a.notice, "");
+});
+
+test("lobby help opens from an empty field, F1 and the menu", async (t) => {
+  const a = create({ demo: false });
+  const draw = () => render(a, 80, 24, 1).join("\n");
+  a.key("?");
+  t.is(a.mode, "help");
+  t.ok(draw().includes("Lobby help"));
+  a.key({ paste: "/" });
+  for (const name of ["host", "identity", "history", "friends", "counts"]) {
+    t.ok(draw().includes("/" + name), name);
+  }
+  a.key("escape");
+  a.key("escape");
+  t.is(a.mode, "lobby");
+  for (const k of ["a", "?"]) a.key(k);
+  t.is(a.target, "a?");
+  a.key("f1");
+  t.is(a.mode, "help");
+  a.key("escape");
+  t.is(a.target, "a?");
+  for (const k of ["palette", ..."help", "return"]) a.key(k);
+  t.is(a.mode, "help");
+  a.key("escape");
+  a.options.demo = true;
+  a.target = "Room";
+  await a.join();
+  a.key("return");
+  a.key("f1");
+  t.ok(draw().includes("Keyboard shortcuts"));
+  a.key("escape");
+  t.is(a.mode, "chat");
+  await a.leave();
+});
+
+test("lobby lists moderated rooms once and starts one from the menu", async (t) => {
+  const a = create({ demo: false, name: "Ada" });
+  const hosted = [];
+  a.join = (host) => hosted.push([host, a.target]);
+  t.ok(render(a, 38, 13, 1).join("").includes("Host moderated room"));
+  for (const k of ["down", "down", "return"]) a.key(k);
+  t.is(hosted[0][0], true);
+  t.is(hosted[0][1].length, 64);
+  a.target = "";
+  for (const k of ["palette", ..."host"]) a.key(k);
+  t.is(a.commands.filter(([name]) => name === "host").length, 1);
+  await a.key("return");
+  t.is(hosted.length, 2);
+  a.name = "";
+  a.lobbyAction("host");
+  t.is(hosted.length, 2);
+  t.is(a.focus, 0);
+});
+
+test("only guessable room names show the public name warning", (t) => {
+  const a = create({ demo: false });
+  const shown = (w = 80) =>
+    render(a, w, 24, 1).some((l) => /Public.*F2.*Enter Join/.test(l));
+  t.absent(shown());
+  a.key("p");
+  for (const w of [38, 50, 64, 80, 120]) t.ok(shown(w), "width " + w);
+  for (const text of [
+    "a".repeat(64),
+    "F".repeat(64),
+    "paron://join/abc",
+    "paron://host/abc",
+  ]) {
+    a.key("clear");
+    a.key({ paste: text });
+    t.absent(shown(), text.slice(0, 16));
+  }
+});

@@ -17,7 +17,7 @@ Hovering over a clickable action highlights it in color terminals that report mo
 
 ## Lobby
 
-Type a room name or paste a link into the bottom prompt and press Enter. Press Tab to edit your name. Up and Down select a menu action, Enter runs it and Esc returns to the prompt. Your text survives menu navigation. Ctrl+K opens command search from either field. An initial slash also opens it from the room prompt. Type two slashes to start a room name with a literal slash.
+Type a room name or paste a link into the bottom prompt and press Enter. Press Tab to edit your name. Up and Down select a menu action, Enter runs it and Esc returns to the prompt. Your text survives menu navigation. Esc in the room field clears it. Ctrl+C quits. A plain room name shows a reminder that anyone who knows it can join. Press F1, or ? in an empty room field, for lobby help. Ctrl+K opens command search from either field. An initial slash also opens it from the room prompt. Type two slashes to start a room name with a literal slash.
 
 ## Profile, favorites and invites
 
@@ -25,9 +25,10 @@ A successful live join saves the display name for next time. The local
 profile ID in Settings stays on this machine. Transport keys are fresh by
 default. Press F or use /favorite to save or remove the current room.
 F4 in the lobby opens up to 32 favorites. Type to filter by name. Esc clears the filter first. Select with Up/Down, Enter to
-join or Delete to remove. A star in the title marks a saved room.
+join, F2 to rename or Delete to remove. A star in the title marks a saved room.
 Only explicitly saved rooms are retained. The local preferences file
 contains their full invite codes in plain text. Keep it private.
+A hosted room cannot be saved because its invites expire.
 
 I shows both the legacy code and a checksummed paron://join/ invite.
 Press C there to copy the invite with clip.exe, pbcopy or wl-copy.
@@ -36,7 +37,7 @@ The checksum catches typos. It does not authenticate the sender.
 No URL handler is installed.
 
 C or /compact hides chat. Enter brings the composer back temporarily.
-Small terminals automatically show the compact room down to 32 by 7.
+Small terminals automatically show the compact room or `/speakers` down to 32 by 7.
 Resize to at least 38 by 13 for full controls.
 
 ## Identity and private messages
@@ -73,7 +74,7 @@ Use `//` only when you want to send a literal leading slash to everyone.
 
 ## Hosted rooms
 
-Use `/host` in the lobby to start a new moderated room. F2 and ordinary
+Use **Host moderated room** or `/host` in the lobby to start a new moderated room. F2 and ordinary
 invites still open unmanaged rooms. Share the I panel link privately.
 The first hosted invite lasts one hour. `/ticket 15` creates another
 valid for 15 minutes (1–1440). Up to 64 tickets coexist. Expiration
@@ -145,23 +146,23 @@ cmake --build out/keys
 
 ## In a room
 
-| Key         | Action                                                               |
-| ----------- | -------------------------------------------------------------------- |
-| Enter       | Compose, then send. Space also opens chat                            |
-| Esc         | Hold a draft, close a panel or leave the room for the lobby          |
-| M           | Toggle local microphone                                              |
-| D           | Silence incoming sound while keeping the microphone state            |
-| I           | Reveal the invite for manual copying                                 |
-| S           | Select theme or voice threshold with Up/Down, adjust with Left/Right |
-| Up / Down   | Scroll participants                                                  |
-| B           | Browse messages with Up/Down. Esc returns, End jumps to the latest   |
-| R / Y       | Reply to the selected sender / copy the selected message             |
-| Ctrl+S      | Set a draft aside or restore it in an empty editor                   |
-| PgUp / PgDn | Scroll messages. End jumps to the latest                             |
-| P           | Cycle between two speakers and silence in the demo                   |
-| ?           | Search shortcuts and expand details with Enter                       |
-| Q           | Leave and exit                                                       |
-| Ctrl+C      | Exit from any view                                                   |
+| Key         | Action                                                             |
+| ----------- | ------------------------------------------------------------------ |
+| Enter       | Compose, then send. Space also opens chat                          |
+| Esc         | Hold a draft, close a panel or leave. Asks first during a call     |
+| M           | Toggle local microphone                                            |
+| D           | Silence incoming sound while keeping the microphone state          |
+| I           | Reveal the invite for manual copying                               |
+| S           | Open settings. Select with Up/Down, adjust with Left/Right         |
+| Up / Down   | Scroll participants                                                |
+| B           | Browse messages with Up/Down. Esc returns, End jumps to the latest |
+| R / Y       | Reply to the selected sender / copy the selected message           |
+| Ctrl+S      | Set a draft aside or restore it in an empty editor                 |
+| PgUp / PgDn | Scroll messages. End jumps to the latest                           |
+| P           | Cycle between two speakers and silence in the demo                 |
+| ?           | Search shortcuts and expand details with Enter                     |
+| Q           | Exit after a second Q or Y. Esc stays                              |
+| Ctrl+C      | Exit from any view                                                 |
 
 Press `/` in the room or in an empty composer to filter commands by name or description. Typing `mic` finds the microphone toggle. Try
 `/mu`, Tab and Enter. Up and Down change the selection. Ctrl+K opens the
@@ -178,7 +179,7 @@ Press **?** in the room or run **/help** to search shortcut keys, actions and de
 
 Press **Ctrl+F** or run **/find** to search the current room’s in-memory history by message or name. The newest match appears first. Up moves to older matches and Down to newer ones. The mouse wheel also moves between results. Enter jumps to a match. Esc restores your previous reading position. Both preserve your draft.
 
-Press **Ctrl+T** or use **/chat** to keep the composer open after sending. Press it again to switch back. Esc holds your draft and returns to room shortcuts. The preference resets on leaving. PgUp and PgDn also scroll while composing.
+Press **Ctrl+T** or use **/chat** to keep the composer open after sending. Press it again to switch back. Esc holds your draft and returns to room shortcuts. This choice lasts until you leave. **Keep typing after send** in Settings sets the default for every room. PgUp and PgDn also scroll while composing.
 
 Type @ in a draft to find a participant, then use Up/Down and Tab to insert their name as plain text. Esc dismisses suggestions. The composer wraps up to four visible lines. Ctrl+Left and Ctrl+Right move by word where supported.
 
@@ -204,7 +205,11 @@ encoding pauses. If you leave the mic on, encoding resumes automatically
 when someone connects. Muting discards any partial microphone frame.
 
 Live settings are written to `~/.paron/tui.json` when closing settings.
-The theme, threshold and outgoing Opus bitrate are saved. The demo keeps changes in memory.
+Settings cover the theme, voice threshold, outgoing Opus bitrate, join and leave alerts,
+continuous typing, avatars, persistent identity, local history and audio devices.
+An identity change applies from the next join. The demo keeps changes in memory.
+With live audio, the meter under **Voice threshold** shows your microphone even while
+muted. Raise the threshold until background noise stays below the ┃ mark and speech passes it.
 Use **S** to select 24, 48 (default) or 96 kbps. All use 20 ms frames.
 Press **V** or choose **/mixer** or **/volume** for local listening levels. Select a
 person with Up/Down, then adjust with Left/Right from 0% (muted) to 200%.
@@ -230,6 +235,7 @@ indicates recent audio packets, including silence in continuous mode.
   events in the same event-loop turn into one paint. A live session checks
   for changes to levels and duration every 125 ms.
 - **terminal.js** translates Node key events into common actions.
+  **settings.js** holds the settings panel and **mini.js** the small window.
   **mouse.js** associates clicks and wheel events with visible cells in the last displayed frame.
   The ANSI writer compares complete rows and emits changed rows in one write. Pointer movement reuses the rendered frame. If terminal writes back up, only the latest state is drawn after the stream drains.
 - **app.js** routes input by view. Chat consumes printable shortcuts as text.

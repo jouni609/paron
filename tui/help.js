@@ -1,6 +1,94 @@
 const { cells, clean, filterText, suffix, wrap } = require("./screen");
 
-function shortcuts(app) {
+function lobbyShortcuts(app) {
+  const rows = [
+    [
+      "Join a room",
+      "Enter",
+      "Type a room name or paste an invite. Anyone who knows a plain name can join it.",
+    ],
+    [
+      "Create private room",
+      "F2",
+      "Open a room with a random code. Share the invite from the room with I.",
+    ],
+    [
+      "Favorites",
+      "F4",
+      "Join saved rooms. F2 renames and Delete removes. Save a room with F inside it.",
+    ],
+    [
+      "Settings",
+      "F3",
+      "Theme, voice threshold, bitrate, alerts, typing and profile options.",
+    ],
+    [
+      "Commands",
+      "/  Ctrl+K",
+      "Search lobby actions. Type / in the empty room field.",
+    ],
+    ["Menu", "↑ ↓", "Select a lobby action. Enter opens it. Esc goes back."],
+    [
+      "Display name",
+      "Tab",
+      "Switch between the room field and your display name.",
+    ],
+    [
+      "Edit field",
+      "Ctrl+W / U",
+      "Ctrl+W removes the previous word. Ctrl+U clears the active field.",
+    ],
+    [
+      "Mouse " + (app.options.mouse === false ? "off" : "on"),
+      "F6",
+      "Toggle mouse capture for terminal text selection.",
+    ],
+  ];
+  if (app.canChooseDevices) {
+    rows.push([
+      "Audio devices",
+      "F5",
+      "Select a microphone and speakers, then record a local test.",
+    ]);
+  }
+  if (!app.options.demo) {
+    rows.push(
+      [
+        "Moderated room",
+        "/host",
+        "Create a room with roles, approval and expiring invites. It pauses when you leave.",
+      ],
+      [
+        "Identity",
+        "/identity",
+        "Type /identity on to reuse one key so friends recognize you. Off uses a new key in each room.",
+      ],
+      [
+        "Local history",
+        "/history",
+        "Type /history on to save public chat on this computer in plain text. Off keeps old files.",
+      ],
+      [
+        "Friends",
+        "/friends",
+        "List saved friends. Add one in a room with /friend name fingerprint.",
+      ],
+      [
+        "Favorite counts",
+        "/counts",
+        "Estimate how many people are in favorite rooms without joining. The lookup reveals your interest.",
+      ],
+    );
+  }
+  rows.push([
+    "Quit",
+    "Ctrl+C",
+    "Quits from any view. Esc only goes back and clears the room field.",
+  ]);
+  return rows;
+}
+
+function roomShortcuts(app) {
   const s = app.session;
   const rows = [
     [
@@ -33,7 +121,11 @@ function shortcuts(app) {
       "Ctrl+F",
       "Search names and messages. Enter jumps to a result. Esc cancels.",
     ],
-    ["Keep typing", "Ctrl+T", "Keep the editor open after sending a message."],
+    [
+      "Keep typing",
+      "Ctrl+T",
+      "Keep the editor open after sending in this room. Settings changes the default.",
+    ],
     [
       "Commands",
       "/  Ctrl+K",
@@ -62,7 +154,7 @@ function shortcuts(app) {
     [
       "Settings",
       "S",
-      "Preview themes and adjust the voice threshold and Opus bitrate.",
+      "Adjust theme, voice threshold with a live meter, bitrate, alerts, typing and profile options.",
     ],
     [
       "Compact mode",
@@ -117,7 +209,7 @@ function shortcuts(app) {
       [
         "Favorite",
         "F",
-        "Save or remove this room. Use F4 in the lobby to open favorites.",
+        "Save or remove this room. Use F4 in the lobby to open and rename favorites.",
       ],
       [
         "Network",
@@ -180,8 +272,13 @@ function shortcuts(app) {
   rows.push([
     "Leave / Quit",
     "Esc / Q",
-    "In the room, Esc returns to the lobby and Q quits. Ctrl+C quits from any view.",
+    "In the room, Esc returns to the lobby and Q quits. Both ask first during a call. Ctrl+C quits from any view.",
   ]);
+  return rows;
+}
+
+function shortcuts(app) {
+  const rows = app.session ? roomShortcuts(app) : lobbyShortcuts(app);
   const words = app.helpQuery.toLowerCase().trim().split(/\s+/);
   return rows.filter((row) => {
     const text = row.join(" ").toLowerCase();

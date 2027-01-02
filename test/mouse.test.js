@@ -92,7 +92,12 @@ test("lobby and centered panels follow the rendered cells after resizing", async
   t.is(app.mode, "favorites");
   await at(draw(), "Saved");
   t.is(app.target, app.favorites[0].code);
-  await at(draw(), "Esc Leave", 4);
+  at(draw(), "Esc Leave", 4);
+  t.is(app.mode, "room");
+  at(draw(), "N to stay");
+  t.absent(app.confirm);
+  at(draw(), "Esc Leave");
+  await at(draw(), "Esc/Y");
   t.is(app.mode, "lobby");
   at(draw(), "Change display name");
   t.is(app.focus, 0);
@@ -373,4 +378,41 @@ test("footer links count terminal cells before and inside wide labels", (t) => {
   // A label that only fits when counted in UTF-16 units is cut off.
   ui.links(0, 15, "世界人", { 世界人: "cut" });
   t.alike(lines.hover({ x: 20, y: 1 }), undefined);
+});
+
+test("F6 reports the new mouse state in the lobby, room and panels", async (t) => {
+  const app = make({ target: "Room" });
+  const has = (text, w = 80, h = 24) =>
+    render(app, w, h, 1).join("").includes(text);
+  app.mouseChanged(false);
+  t.is(app.options.mouse, false);
+  t.ok(has("Mouse off ·", 38, 13));
+  t.is(app.error, "");
+  app.key("down");
+  t.absent(has("Mouse off ·"));
+  await app.join();
+  app.mouseChanged(true);
+  for (const mode of ["room", "chat", "messages", "settings", "volume"]) {
+    app.mode = mode;
+    t.ok(has("Mouse on ·", 38, 13), mode);
+  }
+  app.mode = "room";
+  t.ok(has("Mouse on ·", 32, 7));
+  clearTimeout(app.noticeTimer);
+  await app.leave();
+});
+
+test("settings rows follow clicks after scrolling and toggle on their value", (t) => {
+  const app = make();
+  const draw = (w, h) => render(app, w, h, 1);
+  app.key("f3");
+  at(draw(38, 13), "Avatars");
+  t.absent(app.avatars);
+  at(draw(38, 13), "Avatars", "Avatars".length + 17);
+  t.ok(app.avatars);
+  at(draw(80, 24), "Enter Toggle");
+  t.absent(app.avatars);
+  at(draw(80, 24), "Theme");
+  t.is(app.setting, 0);
+  t.is(app.mode, "settings");
 });
